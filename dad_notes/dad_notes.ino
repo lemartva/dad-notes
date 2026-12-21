@@ -140,11 +140,14 @@ void drawSetupScreen() {
   display.firstPage();
   do {
     display.fillScreen(GxEPD_WHITE);
-    display.drawBitmap(20, 14, LOGO_BITS, LOGO_W, LOGO_H, GxEPD_BLACK);   // the logo (note with a mustache), left of the title
     u8g2.setForegroundColor(GxEPD_BLACK);
     u8g2.setFont(u8g2_font_fub30_tf);
     const char *title = "Let's get connected";
-    u8g2.setCursor((W - u8g2.getUTF8Width(title)) / 2, 55);
+    const int GAP = 22;                                                    // space between the logo and the title
+    const int tw = u8g2.getUTF8Width(title);
+    const int x0 = (W - (LOGO_W + GAP + tw)) / 2;                          // logo + title centred together
+    display.drawBitmap(x0, 14, LOGO_BITS, LOGO_W, LOGO_H, GxEPD_BLACK);    // the logo (note with a mustache)
+    u8g2.setCursor(x0 + LOGO_W + GAP, 55);
     u8g2.print(title);
     u8g2.setFont(u8g2_font_helvB18_tf);
     u8g2.setCursor(36, 115);
