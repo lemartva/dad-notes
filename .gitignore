@@ -1,0 +1,11 @@
+# installer-managed tools and build output
+.arduino/
+.tools/
+build/
+
+# per-install secrets and state (never commit)
+.ota_password
+.panel_host
+dad_notes/secrets.h
+
+.DS_Store

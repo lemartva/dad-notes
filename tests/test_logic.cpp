@@ -1,0 +1,96 @@
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <functional>
+#include "../dad_notes/notes_logic.h"
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { printf("FAIL line %d: %s\n", __LINE__, #cond); fails++; } } while (0)
+
+static std::string msgFor(const std::string& csv, int y, int m, int d, bool* found = nullptr) {
+  std::string out;
+  bool f = dn::findTodayMessage(csv, y, m, d, out);
+  if (found) *found = f;
+  return out;
+}
+
+int main() {
+  // --- parseDate ---
+  int y, m, d;
+  CHECK(dn::parseDate("2026-12-19", y, m, d) && y == 2026 && m == 12 && d == 19);
+  CHECK(dn::parseDate("12/19/2026", y, m, d) && y == 2026 && m == 12 && d == 19);
+  CHECK(dn::parseDate("12/19/26", y, m, d) && y == 2026 && m == 12 && d == 19);
+  CHECK(dn::parseDate("1/5/2027", y, m, d) && y == 2027 && m == 1 && d == 5);
+  CHECK(dn::parseDate("  2026-12-19  ", y, m, d) && d == 19);
+  CHECK(!dn::parseDate("2026-13-40", y, m, d));
+  CHECK(!dn::parseDate("date", y, m, d));
+  CHECK(!dn::parseDate("", y, m, d));
+  CHECK(!dn::parseDate("2026-02-30", y, m, d));
+
+  // --- parseCsv ---
+  auto rows = dn::parseCsv("a,b\r\n\"Hi, Dad \"\"the man\"\"\",x\n\"line1\nline2\",y\n");
+  CHECK(rows.size() == 3);
+  CHECK(rows[1][0] == "Hi, Dad \"the man\"");
+  CHECK(rows[2][0] == "line1\nline2");
+  CHECK(rows[2][1] == "y");
+
+  // --- findTodayMessage ---
+  bool f;
+  CHECK(msgFor("date,message\n2026-12-19,Hello Dad\n", 2026, 12, 19, &f) == "Hello Dad" && f);
+  CHECK(msgFor("date,message\n12/19/2026,Slash dates\n", 2026, 12, 19, &f) == "Slash dates" && f);
+  msgFor("date,message\n2026-12-18,Yesterday\n", 2026, 12, 19, &f);
+  CHECK(!f);                                                  // no entry for today
+  // Review 1: BOM + CRLF
+  CHECK(msgFor("\xEF\xBB\xBF" "date,message\r\n2026-12-19,With BOM\r\n", 2026, 12, 19, &f) == "With BOM" && f);
+  // Review 3: empty message
+  msgFor("date,message\n2026-12-19,\n", 2026, 12, 19, &f);
+  CHECK(!f);
+  msgFor("date,message\n2026-12-19,   \n", 2026, 12, 19, &f);
+  CHECK(!f);
+  // duplicate date: last wins
+  CHECK(msgFor("d,m\n2026-12-19,first\n2026-12-19,second\n", 2026, 12, 19, &f) == "second");
+  // header is skipped because "date" doesn't parse as a date; a sheet with no header still works
+  CHECK(msgFor("2026-12-19,No header row\n", 2026, 12, 19, &f) == "No header row" && f);
+  // Review 2: curly punctuation folds to ASCII; Latin-1 letters kept; others become ?
+  CHECK(msgFor("d,m\n2026-12-19,\"It\xE2\x80\x99s \xE2\x80\x9Cgreat\xE2\x80\x9D \xE2\x80\x94 caf\xC3\xA9\xE2\x80\xA6\"\n", 2026, 12, 19, &f)
+        == "It's \"great\" - caf\xC3\xA9...");
+  CHECK(dn::asciiFold("\xF0\x9F\x98\x80 hi") == "? hi");     // emoji -> ?
+  CHECK(dn::asciiFold("a\xC2\xA0" "b") == "a b");             // nbsp
+
+  // --- looksLikeHtml (Review 5) ---
+  CHECK(dn::looksLikeHtml("<!DOCTYPE html><html>"));
+  CHECK(dn::looksLikeHtml("  \n<html lang=en>"));
+  CHECK(!dn::looksLikeHtml("date,message\n"));
+  CHECK(!dn::looksLikeHtml(""));
+
+  // --- wrapText (Review 4) --- measure: 10 px per UTF-8 character
+  auto measure = [](const std::string& s) { int n = 0; for (unsigned char c : s) if ((c & 0xC0) != 0x80) n++; return n * 10; };
+  auto w1 = dn::wrapText("aaaa bbbb cc", 50, measure);
+  CHECK(w1.size() == 3 && w1[0] == "aaaa" && w1[1] == "bbbb" && w1[2] == "cc");
+  auto w2 = dn::wrapText("aaaa bb cc", 60, measure);
+  CHECK(w2.size() == 2 && w2[0] == "aaaa" && w2[1] == "bb cc");
+  auto w3 = dn::wrapText("abcdefghijkl", 50, measure);        // 12-char word, 5 per line
+  CHECK(w3.size() == 3 && w3[0] == "abcde" && w3[1] == "fghij" && w3[2] == "kl");
+  auto w4 = dn::wrapText("one\ntwo", 500, measure);           // explicit newline
+  CHECK(w4.size() == 2 && w4[0] == "one" && w4[1] == "two");
+  auto w5 = dn::wrapText("caf\xC3\xA9 caf\xC3\xA9", 40, measure); // UTF-8 never split mid-character
+  CHECK(w5.size() == 2 && w5[0] == "caf\xC3\xA9");
+  CHECK(dn::wrapText("", 100, measure).empty());
+  CHECK(dn::ellipsize("abcdefghij", 60, measure) == "abc...");
+  CHECK(dn::ellipsize("abc", 100, measure) == "abc...");   // caller only uses it on lines that don't fit
+
+  // --- normalizeSheetUrl (Review 1) ---
+  const std::string base = "https://docs.google.com/spreadsheets/d/ABC123_-xyz/";
+  CHECK(dn::normalizeSheetUrl(base + "edit?usp=sharing") == base + "export?format=csv&gid=0");
+  CHECK(dn::normalizeSheetUrl(base + "edit#gid=123") == base + "export?format=csv&gid=123");
+  CHECK(dn::normalizeSheetUrl(base + "edit?gid=7#gid=7") == base + "export?format=csv&gid=7");
+  CHECK(dn::normalizeSheetUrl(base + "export?format=csv&gid=5") == base + "export?format=csv&gid=5");
+  CHECK(dn::normalizeSheetUrl("https://docs.google.com/spreadsheets/d/e/2PACX-abc/pub?output=csv") ==
+        "https://docs.google.com/spreadsheets/d/e/2PACX-abc/pub?output=csv");
+  CHECK(dn::normalizeSheetUrl("https://example.com/a.csv") == "https://example.com/a.csv");
+  CHECK(dn::normalizeSheetUrl("  " + base + "edit  ") == base + "export?format=csv&gid=0");
+  CHECK(dn::normalizeSheetUrl("").empty());
+
+  if (fails == 0) printf("ALL TESTS PASSED\n");
+  return fails ? 1 : 0;
+}
