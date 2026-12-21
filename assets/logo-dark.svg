@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" role="img" aria-labelledby="t">
+  <title id="t">Dad Notes</title>
+  <!-- a note: black outline with a folded corner, see-through inside (same proportions as the 792x272 panel) -->
+  <path d="M82,34 H484 L540,90 V164 Q540,186 518,186 H82 Q60,186 60,164 V56 Q60,34 82,34 Z"
+        fill="none" stroke="#f5f2ea" stroke-width="16" stroke-linejoin="round"/>
+  <path d="M484,34 V90 H540" fill="none" stroke="#f5f2ea" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- walrus mustache -->
+  <path transform="translate(300,102) scale(1.1)" d="M0,-16 C30,-26 85,-30 125,-12 C148,-2 154,26 146,52 C140,36 126,22 108,18 C76,10 34,12 0,12 C-34,12 -76,10 -108,18 C-126,22 -140,36 -146,52 C-154,26 -148,-2 -125,-12 C-85,-30 -30,-26 0,-16 Z" fill="#f5f2ea"/>
+  <!-- wordmark -->
+  <text x="300" y="266" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="58" font-weight="800" letter-spacing="-1" fill="#f5f2ea">Dad Notes</text>
+</svg>
