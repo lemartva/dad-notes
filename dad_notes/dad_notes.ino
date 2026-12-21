@@ -236,6 +236,8 @@ bool connectOrConfigure(String &url) {
   wm.setConnectTimeout(20);
   wm.setTitle("Dad Notes");
   wm.setCustomHeadElement(PORTAL_HEAD);   // logo above the title on the setup page
+  const char *menu[] = {"wifi"};            // only "Configure WiFi": no Exit/Info/Restart buttons (Exit left the panel asleep, portal closed)
+  wm.setMenu(menu, 1);
   WiFiManagerParameter pUrl("csvurl", "Google Sheet link (the normal share link is fine)", url.c_str(), 400);
   wm.addParameter(&pUrl);
 
