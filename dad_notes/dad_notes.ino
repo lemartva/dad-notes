@@ -23,6 +23,7 @@
 #include <driver/gpio.h>
 #include <time.h>
 #include "notes_logic.h"
+#include "logo.h"
 
 // OTA password: ./install.sh writes a random one to secrets.h (git-ignored). Building by hand without it
 // falls back to a well-known default, so change it (see secrets.h.example) if the panel is on a shared network.
@@ -34,7 +35,7 @@
 #endif
 
 // ---------- settings ----------
-constexpr const char *FW_VERSION = "1.4";                   // shown in the boot log; bump on each release
+constexpr const char *FW_VERSION = "1.5";                   // shown in the boot log; bump on each release
 constexpr uint32_t SLEEP_MINUTES = 10;                      // wake every 10 minutes
 constexpr uint64_t SLEEP_US = SLEEP_MINUTES * 60ULL * 1000000ULL;
 constexpr uint32_t OTA_WINDOW_MS = 60000;                   // stay awake for OTA after each cycle
@@ -139,6 +140,7 @@ void drawSetupScreen() {
   display.firstPage();
   do {
     display.fillScreen(GxEPD_WHITE);
+    display.drawBitmap(20, 14, LOGO_BITS, LOGO_W, LOGO_H, GxEPD_BLACK);   // the logo (note with a mustache), left of the title
     u8g2.setForegroundColor(GxEPD_BLACK);
     u8g2.setFont(u8g2_font_fub30_tf);
     const char *title = "Let's get connected";
@@ -229,6 +231,8 @@ bool connectOrConfigure(String &url) {
   wm.setDebugOutput(false);
   wm.setConfigPortalTimeout(900);   // 15 min to finish setup on a phone
   wm.setConnectTimeout(20);
+  wm.setTitle("Dad Notes");
+  wm.setCustomHeadElement(PORTAL_HEAD);   // logo above the title on the setup page
   WiFiManagerParameter pUrl("csvurl", "Google Sheet link (the normal share link is fine)", url.c_str(), 400);
   wm.addParameter(&pUrl);
 
