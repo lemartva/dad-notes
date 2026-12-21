@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" role="img" aria-labelledby="t">
+  <title id="t">Dad Notes</title>
+  <!-- the panel: dark bezel, paper-white screen (792x272 is about 2.9:1, like the real display) -->
+  <rect x="50" y="24" width="500" height="172" rx="24" fill="#141414"/>
+  <rect x="70" y="44" width="460" height="132" rx="8" fill="#f5f2ea"/>
+  <!-- folded corner -->
+  <polygon points="484,44 530,44 530,90" fill="#141414"/>
+  <polygon points="484,44 530,90 484,90" fill="#b9b4a6"/>
+  <!-- walrus mustache, centred on the screen -->
+  <path transform="translate(300,98) scale(1.1)" d="M0,-16 C30,-26 85,-30 125,-12 C148,-2 154,26 146,52 C140,36 126,22 108,18 C76,10 34,12 0,12 C-34,12 -76,10 -108,18 C-126,22 -140,36 -146,52 C-154,26 -148,-2 -125,-12 C-85,-30 -30,-26 0,-16 Z" fill="#141414"/>
+  <!-- wordmark -->
+  <text x="300" y="266" text-anchor="middle" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="58" font-weight="800" letter-spacing="-1" fill="#141414">Dad Notes</text>
+</svg>

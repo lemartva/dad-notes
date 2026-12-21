@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" width="360" alt="Dad Notes"></p>
+
 # Dad Notes
 
 A small e-paper screen that shows **one big message a day**, taken from a Google Sheet you edit from anywhere.
