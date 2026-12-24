@@ -26,7 +26,7 @@ This is built for that exact panel. Other Elecrow sizes use different pins and d
 ## Quick start
 
 ```bash
-git clone <this repo>
+git clone https://github.com/lemartva/dad-notes.git
 cd dad-notes
 ./install.sh
 ```
