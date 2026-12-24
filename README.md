@@ -87,6 +87,17 @@ It builds, waits for the panel to wake (it only listens for about a minute after
 - **USB power bank:** many banks switch themselves off when the load is tiny, and this panel sleeps at tiny loads, so it may stop after the first boot. Use a bank with an "always-on" or low-current mode, or a wall charger.
 - **LiPo battery:** the board has a battery connector. Check the polarity markings on the board against your battery before plugging it in; reversed polarity can destroy the board. Battery life depends on the check interval (`SLEEP_MINUTES` in `dad_notes/dad_notes.ino`) and the 60-second OTA window it opens after each check. I haven't measured it.
 
+## Status icons
+
+If a check fails, the last note stays on screen and a small icon appears in the bottom-left corner. It goes away at the next good check.
+
+| Icon | What it means | What to check |
+|---|---|---|
+| Crossed-out Wi-Fi | It couldn't join your network after 3 tries | Router, password, distance |
+| Bug | Wi-Fi works, but something else failed: the clock sync, the sheet download, or the sheet itself | Sheet sharing and link; dates in column 1 like `2026-12-24` |
+
+For the exact reason, connect the panel by USB and read the serial log (115200 baud). A crash or a dead battery shows no icon.
+
 ## Troubleshooting
 
 - **"no ESP32 board found":** try another USB cable (data, not charge-only), plug straight into the computer, or install the CH340 USB driver. You can also pass the port: `./install.sh --port /dev/cu.usbserial-XXXX`.

@@ -24,6 +24,7 @@
 #include <time.h>
 #include "notes_logic.h"
 #include "logo.h"
+#include "icons.h"
 
 // OTA password: ./install.sh writes a random one to secrets.h (git-ignored). Building by hand without it
 // falls back to a well-known default, so change it (see secrets.h.example) if the panel is on a shared network.
@@ -35,7 +36,7 @@
 #endif
 
 // ---------- settings ----------
-constexpr const char *FW_VERSION = "1.6";                   // shown in the boot log; bump on each release
+constexpr const char *FW_VERSION = "1.7";                   // shown in the boot log; bump on each release
 constexpr uint32_t SLEEP_MINUTES = 10;                      // wake every 10 minutes
 constexpr uint64_t SLEEP_US = SLEEP_MINUTES * 60ULL * 1000000ULL;
 constexpr uint32_t OTA_WINDOW_MS = 60000;                   // stay awake for OTA after each cycle
@@ -57,7 +58,7 @@ constexpr int EPD_BUSY = 48;
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
     GxEPD2_579_GDEY0579T93(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 U8G2_FOR_ADAFRUIT_GFX u8g2;
-Preferences prefs;               // namespace "dadnotes": url, msg, date, shown (0 none/setup, 1 message, 2 placeholder)
+Preferences prefs;               // namespace "dadnotes": url, msg, date, shown (0 none/setup, 1 message, 2 placeholder), icon (Status on screen)
 String otaHost;                  // dad-notes-<last 4 hex of MAC>, set in setup()
 bool displayReady = false;
 volatile bool otaBusy = false;
@@ -89,10 +90,13 @@ void ensureDisplay() {
 int measureUtf8(const std::string &s) { return u8g2.getUTF8Width(s.c_str()); }
 
 // Pick the largest font whose wrapped text fits, center it. At the smallest size, truncate with "...".
-void drawMessage(const std::string &msg) {
+void drawMessage(const std::string &msg, Status status) {
   ensureDisplay();
   const int W = display.width(), H = display.height();
-  const int maxW = W - 32, maxH = H - 20;
+  const int maxW = W - 32;
+  // With a status icon, keep the text above it: reserve a strip at the bottom.
+  const int top = status == STATUS_OK ? 10 : 6;
+  const int maxH = H - top - (status == STATUS_OK ? 10 : ICON_SIZE + 8);
 
   std::vector<std::string> lines;
   const uint8_t *font = FONTS[NFONTS - 1];
@@ -119,7 +123,7 @@ void drawMessage(const std::string &msg) {
   }
 
   int blockH = (int)lines.size() * lineH - gap;
-  int y0 = (H - blockH) / 2;
+  int y0 = top + (maxH - blockH) / 2;
   display.setFullWindow();
   display.firstPage();
   do {
@@ -130,14 +134,19 @@ void drawMessage(const std::string &msg) {
       u8g2.setCursor((W - w) / 2, y0 + (int)i * lineH + asc);
       u8g2.print(lines[i].c_str());
     }
+    if (status != STATUS_OK)
+      display.drawBitmap(8, H - ICON_SIZE - 6, status == STATUS_NO_WIFI ? ICON_WIFI_OFF : ICON_BUG,
+                         ICON_SIZE, ICON_SIZE, GxEPD_BLACK);
   } while (display.nextPage());
   display.hibernate();
+  prefs.putUChar("icon", status);
 }
 
 void drawSetupScreen() {
   ensureDisplay();
   const int W = display.width();
   display.setFullWindow();
+  prefs.putUChar("icon", STATUS_OK);
   display.firstPage();
   do {
     display.fillScreen(GxEPD_WHITE);
@@ -159,6 +168,15 @@ void drawSetupScreen() {
     u8g2.print("3. Pick the home Wi-Fi and paste the Google Sheet link.");
   } while (display.nextPage());
   display.hibernate();
+}
+
+// Adds or removes the status icon, keeping the last note. Redraws only when the status changes, so a long outage
+// doesn't flash the screen every 10 minutes.
+void showStatus(Status status) {
+  if (prefs.getUChar("icon", STATUS_OK) == status) return;
+  String last = prefs.getString("msg", "");
+  drawMessage(last.length() ? last.c_str() : "No note yet", status);
+  prefs.putUChar("shown", last.length() ? 1 : 2);
 }
 
 // ---------- network ----------
@@ -252,6 +270,7 @@ bool connectOrConfigure(String &url) {
       delay(1000);
     }
     Serial.println("Wi-Fi unavailable; keeping last note");
+    showStatus(STATUS_NO_WIFI);
     return false;
   }
 
@@ -266,7 +285,7 @@ bool connectOrConfigure(String &url) {
 }
 
 void runCycle(const String &url) {
-  if (!syncTime()) { Serial.println("time sync failed; keeping last note"); return; }
+  if (!syncTime()) { Serial.println("time sync failed; keeping last note"); showStatus(STATUS_ERROR); return; }
   struct tm t;
   getLocalTime(&t, 0);
   int y = t.tm_year + 1900, m = t.tm_mon + 1, d = t.tm_mday;
@@ -275,9 +294,15 @@ void runCycle(const String &url) {
   Serial.printf("today (Eastern): %s %02d:%02d\n", dateStr, t.tm_hour, t.tm_min);
 
   std::string body;
-  if (!fetchCsv(url, body)) { Serial.println("keeping last note"); return; }
+  if (!fetchCsv(url, body)) { Serial.println("keeping last note"); showStatus(STATUS_ERROR); return; }
   if (dn::looksLikeHtml(body)) {
     Serial.println("got a web page, not CSV. Is the sheet published to the web as CSV? keeping last note");
+    showStatus(STATUS_ERROR);
+    return;
+  }
+  if (!dn::hasAnyDate(body)) {
+    Serial.println("no readable dates in the sheet (expected date,message). keeping last note");
+    showStatus(STATUS_ERROR);
     return;
   }
 
@@ -287,9 +312,10 @@ void runCycle(const String &url) {
   if (dn::findTodayMessage(body, y, m, d, msg)) {
     if (shown == 1 && stored == msg.c_str()) {
       Serial.println("today's note unchanged; no redraw");
+      showStatus(STATUS_OK);                        // clears an earlier icon, if any
     } else {
       Serial.printf("new note: %s\n", msg.c_str());
-      drawMessage(msg);
+      drawMessage(msg, STATUS_OK);
       prefs.putString("msg", msg.c_str());
       prefs.putString("date", dateStr);
       prefs.putUChar("shown", 1);
@@ -297,11 +323,13 @@ void runCycle(const String &url) {
   } else {
     Serial.println("no entry for today");
     if (shown != 1 && stored.length()) {            // screen shows setup text: put the last note back
-      drawMessage(stored.c_str());
+      drawMessage(stored.c_str(), STATUS_OK);
       prefs.putUChar("shown", 1);
     } else if (shown == 0 && stored.isEmpty()) {    // nothing ever shown
-      drawMessage("No note yet");
+      drawMessage("No note yet", STATUS_OK);
       prefs.putUChar("shown", 2);
+    } else {
+      showStatus(STATUS_OK);
     }
   }
 }

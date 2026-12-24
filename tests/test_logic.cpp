@@ -91,6 +91,13 @@ int main() {
   CHECK(dn::normalizeSheetUrl("  " + base + "edit  ") == base + "export?format=csv&gid=0");
   CHECK(dn::normalizeSheetUrl("").empty());
 
+  // --- hasAnyDate: a sheet with no readable date at all is a setup mistake (bug icon) ---
+  CHECK(dn::hasAnyDate("date,message\n2026-12-24,hi\n"));
+  CHECK(dn::hasAnyDate("12/1/2026,old note\n"));
+  CHECK(!dn::hasAnyDate("date,message\nDec 24,hi\n"));
+  CHECK(!dn::hasAnyDate("date,message\n"));
+  CHECK(!dn::hasAnyDate(""));
+
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;
 }

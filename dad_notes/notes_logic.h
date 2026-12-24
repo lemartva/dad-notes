@@ -161,6 +161,16 @@ inline bool findTodayMessage(const std::string& csv, int y, int m, int d, std::s
 }
 
 // Length in bytes of the UTF-8 character starting at s[i].
+// True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
+inline bool hasAnyDate(const std::string& csv) {
+  bool any = false;
+  eachRow(csv, [&](const std::vector<std::string>& row) {
+    int y, m, d;
+    if (!row.empty() && parseDate(row[0], y, m, d)) any = true;
+  });
+  return any;
+}
+
 inline size_t charLen(const std::string& s, size_t i) {
   size_t n = 1;
   while (i + n < s.size() && ((unsigned char)s[i + n] & 0xC0) == 0x80) n++;
