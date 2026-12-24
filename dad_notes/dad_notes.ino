@@ -35,10 +35,11 @@
 #endif
 
 // ---------- settings ----------
-constexpr const char *FW_VERSION = "1.5";                   // shown in the boot log; bump on each release
+constexpr const char *FW_VERSION = "1.6";                   // shown in the boot log; bump on each release
 constexpr uint32_t SLEEP_MINUTES = 10;                      // wake every 10 minutes
 constexpr uint64_t SLEEP_US = SLEEP_MINUTES * 60ULL * 1000000ULL;
 constexpr uint32_t OTA_WINDOW_MS = 60000;                   // stay awake for OTA after each cycle
+constexpr int WIFI_RETRIES = 2;                             // extra tries before keeping the last note
 constexpr const char *AP_NAME = "DadNotes-Setup";           // Wi-Fi setup portal name
 constexpr const char *TZ_EASTERN = "EST5EDT,M3.2.0,M11.1.0";
 constexpr size_t MAX_CSV_BYTES = 200 * 1024;
@@ -242,10 +243,16 @@ bool connectOrConfigure(String &url) {
   wm.addParameter(&pUrl);
 
   if (wm.getWiFiIsSaved() && url.length()) {
-    WiFi.begin();
-    for (int i = 0; i < 80 && WiFi.status() != WL_CONNECTED; i++) delay(250);
-    Serial.println(WiFi.status() == WL_CONNECTED ? "Wi-Fi connected" : "Wi-Fi connect failed; keeping last note");
-    return WiFi.status() == WL_CONNECTED;
+    for (int attempt = 1; attempt <= 1 + WIFI_RETRIES; attempt++) {
+      WiFi.begin();
+      for (int i = 0; i < 80 && WiFi.status() != WL_CONNECTED; i++) delay(250);   // up to 20 s per try
+      if (WiFi.status() == WL_CONNECTED) { Serial.println("Wi-Fi connected"); return true; }
+      Serial.printf("Wi-Fi connect failed (try %d of %d)\n", attempt, 1 + WIFI_RETRIES);
+      WiFi.disconnect();                        // keeps the saved network; just drops the failed attempt
+      delay(1000);
+    }
+    Serial.println("Wi-Fi unavailable; keeping last note");
+    return false;
   }
 
   Serial.println("Starting setup portal: " + String(AP_NAME));
