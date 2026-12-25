@@ -9,6 +9,7 @@
 
 A small e-paper screen that shows **one big message a day**, taken from a Google Sheet you edit from anywhere.
 Type "Dinner at 6, bring the good bread" into a spreadsheet, and a few minutes later it's on the wall.
+Each note shows its date, the dial flips through other days, and the panel can speak English, Spanish or both.
 
 - **Cheap:** one board, one USB cable, a free Google Sheet. No server, no subscription, no app.
 - **Simple:** one install command, then a 2-minute setup from your phone.
@@ -38,8 +39,9 @@ Then, on your phone:
 1. Join the Wi-Fi network **DadNotes-Setup** (the screen tells you this).
 2. A setup page opens. If it doesn't, go to `192.168.4.1`.
 3. Pick your home Wi-Fi, type its password, and paste your Google Sheet link.
+4. Optionally change **Buttons and date** and **Language / Idioma** (see below), then save.
 
-That's it. The panel joins your Wi-Fi, reads the sheet, and shows today's message.
+That's it. The panel joins your Wi-Fi, reads the sheet, and shows today's message under today's date.
 
 ## The sheet
 
@@ -55,12 +57,44 @@ Make a Google Sheet with the **date in column A** and the **message in column B*
 
 - Dates can be `2027-01-01` or `1/1/2027` (a 2-digit year works too).
 - Share the sheet so **"Anyone with the link" can view**, then paste its normal share link into the setup page. The panel converts it to the CSV address itself.
-- The panel checks the **US Eastern** date. If today has no row, it **keeps showing the last message**.
-- Editing a row? The new text appears at the next check (every 10 minutes). Pressing BOOT on the panel makes it check right away.
+- The panel checks the **US Eastern** date. If today has no row, it shows the **newest earlier message, with its own date**.
+- Editing a row? The new text appears at the next check (every 10 minutes). Pressing the dial (or BOOT) makes it check right away.
+
+## Buttons
+
+| Button | What it does |
+|---|---|
+| Dial up | The previous day's note |
+| Dial down | The next note |
+| Press the dial | Back to the current note, and check the sheet now |
+| Hold MENU for 3 seconds | Change the sheet link, buttons or language |
+| BOOT | Tap: wake and check. Hold 3 s while asleep: wipe everything (see **Start over**) |
+
+Browsing uses the copy of the sheet saved on the panel, so it works without Wi-Fi. A press that wakes the panel takes a few seconds to show. Two minutes after the last up/down press, the panel checks the sheet and goes back to the current note.
+
+## Language and modes
+
+Choose both on the setup page. To change them later, hold MENU for 3 seconds, join **DadNotes-Setup**, open `192.168.4.1` and tap **Setup**. You don't retype the Wi-Fi password. The page closes by itself after 5 minutes.
+
+| Buttons and date | What you get |
+|---|---|
+| Date only | The date above the note. Dial up/down do nothing. |
+| Look back (default) | Date and arrows. Notes up to today. |
+| Look back and ahead | Also future notes, marked **Coming**. |
+
+**Language / Idioma** changes the words the panel writes: the day and month names, "Today" and "Coming". Your notes appear as you typed them, in any mix of the two languages.
+
+| Language | The header looks like |
+|---|---|
+| English (default) | `« Dec 23    Today · Thu, Dec 24    Dec 25 »` |
+| Español | `« 23 dic    Hoy · jue 24 dic    25 dic »` |
+| Both | `« 23    Today / Hoy · Thu 24 Dec / jue 24 dic    25 »` |
+
+`«` and `»` appear only when there is an older or newer note to show.
 
 ## How much text fits
 
-The panel picks the largest text that fits your whole message, and wraps at word boundaries. Rough guide:
+The panel picks the largest text that fits your whole message, and wraps at word boundaries. Rough guide (a little less fits with the date header):
 
 | Message length | Text size | Lines |
 |---|---|---|
@@ -79,7 +113,7 @@ Wirelessly, from a computer on the same Wi-Fi as the panel:
 ./ota.sh
 ```
 
-It builds, waits for the panel to wake (it only listens for about a minute after each check), and uploads. Press BOOT briefly on the panel to wake it sooner. **Don't hold BOOT for 3 seconds**: that wipes the Wi-Fi settings and the sheet link.
+It builds, waits for the panel to wake (it only listens for about a minute after each check), and uploads. Press the dial or BOOT briefly on the panel to wake it sooner. **Don't hold BOOT for 3 seconds**: that wipes the Wi-Fi settings and the sheet link.
 
 ## Power
 
@@ -87,9 +121,11 @@ It builds, waits for the panel to wake (it only listens for about a minute after
 - **USB power bank:** many banks switch themselves off when the load is tiny, and this panel sleeps at tiny loads, so it may stop after the first boot. Use a bank with an "always-on" or low-current mode, or a wall charger.
 - **LiPo battery:** the board has a battery connector. Check the polarity markings on the board against your battery before plugging it in; reversed polarity can destroy the board. Battery life depends on the check interval (`SLEEP_MINUTES` in `dad_notes/dad_notes.ino`) and the 60-second OTA window it opens after each check. I haven't measured it.
 
+If the panel loses power, the screen keeps its last picture, header included, so it can still say "Today" on a later day. The date next to it is the note's real date.
+
 ## Status icons
 
-If a check fails, the last note stays on screen and a small icon appears in the bottom-left corner. It goes away at the next good check.
+If a check fails, the panel keeps using its saved copy of the sheet and shows a small icon in the bottom-left corner. It goes away at the next good check.
 
 | Icon | What it means | What to check |
 |---|---|---|
@@ -104,8 +140,8 @@ For the exact reason, connect the panel by USB and read the serial log (115200 b
 - **Upload fails:** unplug the panel, hold its BOOT button, plug it in, release BOOT, run `./install.sh` again.
 - **Screen says "Let's get connected":** no Wi-Fi or sheet link is saved yet (or they were wiped). Join `DadNotes-Setup` and enter them.
 - **Wi-Fi password changed, or the panel moved to another network:** it can't connect, so it keeps showing the last message and retries. Wipe the settings (see **Start over** below) and redo the setup.
-- **Nothing changes after editing the sheet:** the date in column A must match today's date; the share setting must be "Anyone with the link"; the message cell must not be empty.
-- **Start over:** wait until the panel is asleep (about a minute after it last updated the screen), then press and hold BOOT for 5 seconds. It wakes, sees the button still held after 3 seconds, and wipes the Wi-Fi and sheet link; the screen then says "Let's get connected". A press while the panel is awake does nothing.
+- **Nothing changes after editing the sheet:** the date in column A must be today or earlier (the newest one wins); the share setting must be "Anyone with the link"; the message cell must not be empty.
+- **Start over:** wait until the panel is asleep (about a minute after it last updated the screen), then press and hold BOOT for 5 seconds. It wakes, sees the button still held after 3 seconds, and wipes the Wi-Fi, sheet link, saved sheet and choices; the screen then says "Let's get connected". A press while the panel is awake does nothing.
 
 ## Manual install (Arduino IDE)
 
@@ -117,7 +153,7 @@ If you can't use `install.sh` (for example on Windows):
 
 ## How it works
 
-Every 10 minutes the board wakes, joins Wi-Fi, gets the time from NTP (US Eastern), downloads the sheet as CSV, finds today's row, and redraws only if the text changed. It then stays awake for about a minute for OTA updates and goes back to deep sleep. The last message and your settings are stored on the board, so a power cut doesn't lose them.
+Every 10 minutes the board wakes, joins Wi-Fi, gets the time from NTP (US Eastern), downloads the sheet as CSV, saves it, picks the newest note up to today, and redraws only if something visible changed. It then stays awake for about a minute for OTA updates and goes back to deep sleep. The saved sheet and your settings are stored on the board, so a power cut doesn't lose them.
 
 ## What's in the repo
 
@@ -125,8 +161,9 @@ Every 10 minutes the board wakes, joins Wi-Fi, gets the time from NTP (US Easter
 |---|---|
 | `install.sh` | one-command installer |
 | `ota.sh` | wireless update |
-| `dad_notes/` | the firmware (`dad_notes.ino`, and `notes_logic.h` for CSV/date/wrapping logic) |
+| `dad_notes/` | the firmware: `dad_notes.ino`, `notes_logic.h` (CSV, dates, header, wrapping), `cache.h` (saved sheet), `buttons.h` (dial and MENU) |
 | `extras/hello_dad/` | tiny sketch that just shows "Hello Dad": a quick check that the screen works |
+| `extras/button_test/` | prints each button press on the serial monitor, to check the pins on your panel |
 | `tests/` | `sh tests/run.sh` runs the logic tests on your computer (needs `g++`) |
 | `docs/` | design notes |
 | `LICENSE` | MIT license |
@@ -134,6 +171,8 @@ Every 10 minutes the board wakes, joins Wi-Fi, gets the time from NTP (US Easter
 ## Security note
 
 The installer makes a random OTA password and keeps it in `.ota_password` (never committed). Anyone on your Wi-Fi who knew it could replace the panel's firmware, so keep that file private.
+
+The setup network **DadNotes-Setup** has no password. While it is up (first setup, or up to 5 minutes after holding MENU), anyone nearby can join it and see or change your sheet link.
 
 ## License
 

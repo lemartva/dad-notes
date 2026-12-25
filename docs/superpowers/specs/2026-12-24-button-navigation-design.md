@@ -1,6 +1,6 @@
 # Dad Notes: dates, buttons, modes and language — design
 
-Status: approved 2026-12-25. Builds on firmware v1.7. Plan: `../plans/2026-12-25-button-navigation.md`.
+Status: built in v2.0. Approved 2026-12-25, built on v1.7. Plan: `../plans/2026-12-25-button-navigation.md`.
 
 ## Intent
 

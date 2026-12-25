@@ -40,7 +40,7 @@
 #endif
 
 // ---------- settings ----------
-constexpr const char *FW_VERSION = "1.7";                   // shown in the boot log; bump on each release
+constexpr const char *FW_VERSION = "2.0";                   // shown in the boot log; bump on each release
 constexpr uint32_t SLEEP_MINUTES = 10;                      // wake every 10 minutes
 constexpr uint32_t RETURN_SECONDS = 120;                    // browsing returns to the current note after this
 constexpr uint32_t BROWSE_AWAKE_MS = 30000;                 // stay up after a button wake, for more presses
