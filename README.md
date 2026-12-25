@@ -127,6 +127,8 @@ If the panel loses power, the screen keeps its last picture, header included, so
 
 ## Status icons
 
+When you ask for a check (press the dial, tap BOOT, or save the settings), two arrows in a circle show in the bottom-left corner while it runs. The screen then redraws, even if nothing changed. The 10-minute checks are silent.
+
 If a check fails, the panel keeps using its saved copy of the sheet and shows a small icon in the bottom-left corner. It goes away at the next good check.
 
 | Icon | What it means | What to check |

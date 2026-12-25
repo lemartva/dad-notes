@@ -68,6 +68,7 @@ Both      « 23    Today / Hoy · Thu 24 Dec / jue 24 dic    25 »
 - **Speed:** expect about 4 seconds from a sleeping panel to the new screen (estimate: the log shows about 3.3 s of refresh). Partial refresh is out of scope unless this feels too slow.
 - **Clock unknown** (power was lost and no check has succeeded since): up/down do a check instead of browsing, because "today" can't be known and future notes must not show.
 - **Unchanged:** 10-minute checks, the 60 s OTA window after a check, status icons, BOOT (tap: check; hold 3 s: wipe).
+- **Added after the first try on the panel:** a check someone asked for shows a "checking" icon in the status-icon corner (partial update, no flash), and ends with a full redraw. Timed checks show nothing.
 
 ## Settings
 

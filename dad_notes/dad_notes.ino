@@ -4,7 +4,8 @@
 // Every 10 min: wake -> Wi-Fi -> NTP (US Eastern) -> download CSV -> save it -> show the newest note up to today
 // with its date -> redraw only if something visible changed -> stay awake 60 s for OTA -> deep sleep.
 // Any failure => the last saved sheet stays in use, with a small icon.
-// The dial wakes the panel and browses the saved sheet without Wi-Fi; its press checks right away.
+// The dial wakes the panel and browses the saved sheet without Wi-Fi; its press checks right away and shows a
+// "checking" icon meanwhile.
 // Holding MENU for 3 s reopens the setup page (sheet link, buttons, language).
 //
 // Design: docs/superpowers/specs/2026-12-19-dad-notes-design.md and 2026-12-24-button-navigation-design.md
@@ -29,6 +30,7 @@
 #include "icons.h"
 #include "cache.h"
 #include "buttons.h"
+#include "busy.h"
 
 // OTA password: ./install.sh writes a random one to secrets.h (git-ignored). Building by hand without it
 // falls back to a well-known default, so change it (see secrets.h.example) if the panel is on a shared network.
@@ -86,13 +88,14 @@ static const uint8_t *const FONTS[] = {
 constexpr size_t NFONTS = sizeof(FONTS) / sizeof(FONTS[0]);
 
 // ---------- display ----------
-void ensureDisplay() {
+// keepImage: the next drawing only updates part of the screen, so the driver must not clear it first.
+void ensureDisplay(bool keepImage = false) {
   if (displayReady) return;
   digitalWrite(EPD_POWER, HIGH);
   delay(50);
   SPI.begin(EPD_SCK, -1, EPD_MOSI, EPD_CS);
   display.epd2.selectSPI(SPI, SPISettings(4000000, MSBFIRST, SPI_MODE0));
-  display.init(115200, true, 2, false);
+  display.init(115200, !keepImage, 2, false);
   display.setRotation(0);   // 792 wide x 272 tall
   u8g2.begin(display);
   u8g2.setFontMode(1);
@@ -170,6 +173,17 @@ void drawScreen(const dn::Screen &screen, Status status) {
   prefs.putUChar("icon", status);
 }
 
+// Someone asked for a check: say it is running. The status icon shares the corner, so it gives way.
+void drawChecking() {
+  ensureDisplay(true);
+  const Status on = (Status)prefs.getUChar("icon", STATUS_OK);
+  const uint8_t *was = on == STATUS_NO_WIFI ? ICON_WIFI_OFF : on == STATUS_ERROR ? ICON_BUG : nullptr;
+  prefs.putUInt("sig", 0);                      // the check ends with a full redraw, which removes the icon
+  dn::showBusy(display.epd2, was, ICON_CHECKING, 8, display.height() - ICON_SIZE - 6, ICON_SIZE);
+  display.hibernate();
+  Serial.println("checking icon shown");
+}
+
 // Shown while the settings page is open.
 void drawSettingsScreen() {
   ensureDisplay();
@@ -191,7 +205,7 @@ void drawSettingsScreen() {
     u8g2.print("2. Open 192.168.4.1 and tap Setup.");
     u8g2.setCursor(36, 192);
     u8g2.print("3. Change the link, buttons or language, then tap Save.");
-    u8g2.setCursor(36, 244);
+    u8g2.setCursor(36, 228);                    // above the corner where the checking icon goes
     u8g2.print("Closes by itself after 5 minutes.");
   } while (display.nextPage());
   display.hibernate();
@@ -489,7 +503,9 @@ void runOtaWindow() {
 }
 
 // One full check: join Wi-Fi, read the sheet, show it, and listen for updates for a minute.
-void doCheck() {
+// asked: a person is waiting for it, so say it is running. The 10-minute checks stay quiet.
+void doCheck(bool asked) {
+  if (asked) drawChecking();
   gCheckWanted = false;
   gPos = 0;                                     // a check returns to the current note
   String url = normalizeUrl(prefs.getString("url", ""));
@@ -583,11 +599,11 @@ void setup() {
     browse();
   } else {
     if (cause != ESP_SLEEP_WAKEUP_TIMER) wipeIfBootHeld();         // BOOT or power-on
-    doCheck();
+    doCheck(cause != ESP_SLEEP_WAKEUP_TIMER);
   }
   while (gCheckWanted || gSettingsWanted || buttonsPending()) {
-    if (gSettingsWanted) { openSettings(); doCheck(); }           // the note comes back
-    else if (gCheckWanted) doCheck();
+    if (gSettingsWanted) { openSettings(); doCheck(true); }       // the note comes back
+    else if (gCheckWanted) doCheck(true);
     else browse();
   }
   sleepNow();
