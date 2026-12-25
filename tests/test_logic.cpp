@@ -121,6 +121,29 @@ int main() {
   CHECK(dn::stepPosition(cal, today, Mode::DateOnly, 0, -1) == 0);
   CHECK(dn::stepPosition("2026-12-25,e\n", today, Mode::LookAhead, 0, +1) == 20261225);  // nothing yet, one coming
 
+  // --- headerFor ---
+  using dn::Lang;
+  CHECK(dn::weekday(20261224) == 4 && dn::weekday(20261227) == 0 && dn::weekday(20280229) == 2);
+  auto h = dn::headerFor(Lang::English, 20261224, 20261224, 20261223, 20261225);
+  CHECK(h.left == "« Dec 23" && h.middle == "Today · Thu, Dec 24" && h.right == "Dec 25 »");
+  h = dn::headerFor(Lang::Spanish, 20261224, 20261224, 20261223, 20261225);
+  CHECK(h.left == "« 23 dic" && h.middle == "Hoy · jue 24 dic" && h.right == "25 dic »");
+  h = dn::headerFor(Lang::Both, 20261224, 20261224, 20261223, 20261225);
+  CHECK(h.left == "« 23" && h.middle == "Today / Hoy · Thu 24 Dec / jue 24 dic" && h.right == "25 »");
+  h = dn::headerFor(Lang::Both, 20261224, 20261222, 20261130, 0);
+  CHECK(h.left == "« 30 Nov/nov" && h.middle == "Tue 22 Dec / mar 22 dic" && h.right.empty());
+  h = dn::headerFor(Lang::Both, 20261224, 20261230, 0, 20270102);
+  CHECK(h.middle == "Coming / Próximo · Wed 30 Dec / mié 30 dic" && h.right == "2 Jan/ene »");
+  CHECK(dn::headerFor(Lang::English, 20261224, 20261222, 0, 0).middle == "Tue, Dec 22");
+  CHECK(dn::headerFor(Lang::Spanish, 20261224, 20261225, 0, 0).middle == "Próximo · vie 25 dic");
+  CHECK(dn::headerFor(Lang::English, 20261224, 0, 0, 0).middle == "Today · Thu, Dec 24");
+  h = dn::headerFor(Lang::English, 0, 20261222, 20261220, 20261223);
+  CHECK(h.middle == "Tue, Dec 22" && h.left.empty() && h.right.empty());
+  CHECK(dn::headerFor(Lang::English, 0, 0, 0, 0).middle.empty());
+  CHECK(dn::noNoteText(Lang::English) == "No note yet");
+  CHECK(dn::noNoteText(Lang::Spanish) == "Todavía no hay nota");
+  CHECK(dn::noNoteText(Lang::Both) == "No note yet / Todavía no hay nota");
+
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;
 }

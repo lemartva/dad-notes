@@ -209,6 +209,69 @@ inline int stepPosition(const std::string& csv, int today, Mode mode, int pos, i
   return target == findWindow(csv, today, limit).shown.date ? 0 : target;
 }
 
+// ---------- the date header, in English, Spanish or both ----------
+enum class Lang : uint8_t { English = 0, Spanish = 1, Both = 2 };
+struct Header { std::string left, middle, right; };     // an empty left/right means no arrow
+
+// 0 = Sunday (Sakamoto's method).
+inline int weekday(int date) {
+  static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  int y = date / 10000;
+  const int m = date / 100 % 100, d = date % 100;
+  if (m < 3) y--;
+  return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+inline const char* dayName(int date, bool es) {
+  static const char* en[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  static const char* sp[] = {"dom", "lun", "mar", "mié", "jue", "vie", "sáb"};
+  return (es ? sp : en)[weekday(date)];
+}
+inline const char* monthName(int date, bool es) {
+  static const char* en[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  static const char* sp[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+  return (es ? sp : en)[date / 100 % 100 - 1];
+}
+
+// An arrow's date. In Both, the day alone unless the neighbour is in another month, so a bare number can't mislead.
+inline std::string arrowDate(Lang lang, int date, int reference) {
+  const std::string day = std::to_string(date % 100);
+  if (lang == Lang::English) return std::string(monthName(date, false)) + " " + day;
+  if (lang == Lang::Spanish) return day + " " + monthName(date, true);
+  if (date / 100 == reference / 100) return day;
+  return day + " " + monthName(date, false) + "/" + monthName(date, true);
+}
+
+// today 0 = clock unknown: no "Today"/"Coming" and no arrows. shown/prev/next 0 = none.
+inline Header headerFor(Lang lang, int today, int shown, int prev, int next) {
+  Header h;
+  const int date = shown ? shown : today;
+  if (!date) return h;
+
+  const std::string day = std::to_string(date % 100);
+  const std::string en = std::string(dayName(date, false)) + ", " + monthName(date, false) + " " + day;
+  const std::string es = std::string(dayName(date, true)) + " " + day + " " + monthName(date, true);
+  const std::string both = std::string(dayName(date, false)) + " " + day + " " + monthName(date, false) + " / " + es;
+  h.middle = lang == Lang::English ? en : lang == Lang::Spanish ? es : both;
+  if (!today) return h;
+
+  if (date >= today) {
+    const bool coming = date > today;
+    const std::string wordEn = coming ? "Coming" : "Today", wordEs = coming ? "Próximo" : "Hoy";
+    const std::string word = lang == Lang::English ? wordEn : lang == Lang::Spanish ? wordEs : wordEn + " / " + wordEs;
+    h.middle = word + " · " + h.middle;
+  }
+  if (prev) h.left = "« " + arrowDate(lang, prev, date);
+  if (next) h.right = arrowDate(lang, next, date) + " »";
+  return h;
+}
+
+inline std::string noNoteText(Lang lang) {
+  if (lang == Lang::Spanish) return "Todavía no hay nota";
+  if (lang == Lang::Both) return "No note yet / Todavía no hay nota";
+  return "No note yet";
+}
+
 // Length in bytes of the UTF-8 character starting at s[i].
 // True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
 inline bool hasAnyDate(const std::string& csv) {
