@@ -94,14 +94,16 @@ Choose both on the setup page. To change them later, hold MENU for 3 seconds, jo
 
 ## How much text fits
 
-The panel picks the largest text that fits your whole message, and wraps at word boundaries. Rough guide (a little less fits with the date header):
+The panel picks the largest text that fits your whole message, and wraps at word boundaries. Rough guide, with the date header above the note:
 
 | Message length | Text size | Lines |
 |---|---|---|
-| up to ~60 characters | very large | 3 |
+| up to ~40 characters | very large | 2 |
 | up to ~120 | large | 4 |
 | up to ~250 | medium | 6 |
-| up to ~500 | small | 9 |
+| up to ~400 | small | 7 |
+
+A longer message ends in `...`. While a status icon is showing, a little less fits (about 350 characters at the most).
 
 Accented letters work (é, ñ). Emoji and symbols outside the font show up as `?`. Curly quotes and dashes are converted to plain ones.
 
@@ -172,7 +174,7 @@ Every 10 minutes the board wakes, joins Wi-Fi, gets the time from NTP (US Easter
 
 The installer makes a random OTA password and keeps it in `.ota_password` (never committed). Anyone on your Wi-Fi who knew it could replace the panel's firmware, so keep that file private.
 
-The setup network **DadNotes-Setup** has no password. While it is up (first setup, or up to 5 minutes after holding MENU), anyone nearby can join it and see or change your sheet link.
+The setup network **DadNotes-Setup** has no password. While it is up, anyone nearby can join it. After holding MENU (up to 5 minutes) they can see or change your sheet link, buttons and language; the Wi-Fi, firmware upload and erase pages are blocked there. During the first setup, or after a wipe, the setup library also offers firmware upload without a password, so finish the setup and don't leave it waiting.
 
 ## License
 

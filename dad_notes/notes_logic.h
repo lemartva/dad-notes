@@ -2,6 +2,7 @@
 // Header-only, standard C++ only, so it is unit-tested on the Mac (tests/run.sh) and used unchanged on the ESP32.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -317,6 +318,18 @@ inline int parseChoice(const std::string& v, int fallback, int count) {
   if (v.size() != 1 || v[0] < '0' || v[0] >= '0' + count) return fallback;
   return v[0] - '0';
 }
+
+// The setup page keeps a pointer to its form, so the form is rewritten in place when the choices change.
+constexpr size_t SETTINGS_HTML_SIZE = 768;
+inline bool writeSettingsHtml(char* out, size_t size, Mode mode, Lang lang) {
+  const std::string html = settingsHtml(mode, lang);
+  if (html.size() >= size) return false;
+  std::memcpy(out, html.c_str(), html.size() + 1);
+  return true;
+}
+
+// result is what HTTPClient::writeToStream returned: negative means the transfer was cut off partway.
+inline bool downloadComplete(int result, size_t got) { return result >= 0 && got > 0; }
 
 // True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
 inline bool hasAnyDate(const std::string& csv) {

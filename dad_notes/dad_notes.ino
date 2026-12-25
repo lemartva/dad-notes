@@ -68,6 +68,7 @@ Preferences prefs;               // namespace "dadnotes": url, mode, lang, sig (
                                  // msg and date were written by v1.7 and are only read, until the first sheet is saved
 dn::Mode gMode = dn::Mode::LookBack;
 dn::Lang gLang = dn::Lang::English;
+char gChoicesHtml[dn::SETTINGS_HTML_SIZE];                 // the setup form points at this
 RTC_DATA_ATTR int gPos = 0;      // date of the note being browsed (yyyymmdd), 0 = the current one
 RTC_DATA_ATTR int64_t gReturnAt = 0, gNextCheckAt = 0;     // clock seconds: end of browsing, next check
 bool gChecked = false;           // a check ran during this wake
@@ -239,6 +240,7 @@ void saveChoices(WiFiManager &wm) {
   gLang = (dn::Lang)dn::parseChoice(wm.server->arg("lang").c_str(), (int)gLang, 3);
   prefs.putUChar("mode", (uint8_t)gMode);
   prefs.putUChar("lang", (uint8_t)gLang);
+  dn::writeSettingsHtml(gChoicesHtml, sizeof gChoicesHtml, gMode, gLang);
   Serial.printf("settings: mode %u, language %u\n", (unsigned)gMode, (unsigned)gLang);
 }
 
@@ -267,14 +269,15 @@ int todayKey() {
 }
 
 // Builds the screen from the saved sheet and draws it only if something visible changed, so midnight redraws the
-// header once and a long outage doesn't flash the panel every 10 minutes.
-void render(Status status) {
+// header once and a long outage doesn't flash the panel every 10 minutes. sheet: used in place of the saved copy.
+void render(Status status, const std::string *sheet) {
   const int today = todayKey();
   dn::Screen screen;
   {
     std::string csv;
-    if (cacheLoad(csv)) {
-      screen = dn::screenFor(csv, gLang, gMode, today, today ? gPos : prefs.getInt("ndate", 0));
+    if (!sheet && cacheLoad(csv)) sheet = &csv;
+    if (sheet) {
+      screen = dn::screenFor(*sheet, gLang, gMode, today, today ? gPos : prefs.getInt("ndate", 0));
     } else {                                     // nothing saved yet: the last note v1.7 kept, if any
       int y, m, d, date = 0;
       if (dn::parseDate(prefs.getString("date", "").c_str(), y, m, d)) date = dn::dateKey(y, m, d);
@@ -294,6 +297,8 @@ void render(Status status) {
   prefs.putUInt("sig", sig);
   if (!gPos) prefs.putInt("ndate", screen.date);
 }
+
+void render(Status status) { render(status, nullptr); }
 
 // ---------- buttons ----------
 // Applies the presses queued since the last call; several quick dial presses end in one redraw.
@@ -362,11 +367,12 @@ bool fetchCsv(const String &url, std::string &body) {
   body.clear();
   body.reserve(http.getSize() > 0 ? http.getSize() : 4096);
   StringSink sink(&body);
-  http.writeToStream(&sink);
+  const int result = http.writeToStream(&sink);
   http.end();
   if (sink.overflow) { Serial.println("CSV too large"); return false; }
+  if (!dn::downloadComplete(result, body.size())) { Serial.printf("download cut off (%d)\n", result); return false; }
   Serial.printf("downloaded %u bytes\n", (unsigned)body.size());
-  return !body.empty();
+  return true;
 }
 
 bool syncTime() {
@@ -390,6 +396,7 @@ void wipeIfBootHeld() {
   }
   Serial.println("BOOT held: wiping Wi-Fi and sheet link");
   prefs.clear();
+  loadSettings();                               // back to the default buttons and language
   cacheClear();
   gPos = 0;
   WiFi.mode(WIFI_STA);
@@ -412,8 +419,8 @@ bool connectOrConfigure(String &url) {
   wm.setMenu(menu, 1);
   WiFiManagerParameter pUrl("csvurl", "Google Sheet link (the normal share link is fine)", url.c_str(), 400);
   wm.addParameter(&pUrl);
-  const std::string choices = dn::settingsHtml(gMode, gLang);     // must outlive the portal
-  WiFiManagerParameter pChoices(choices.c_str());
+  dn::writeSettingsHtml(gChoicesHtml, sizeof gChoicesHtml, gMode, gLang);
+  WiFiManagerParameter pChoices(gChoicesHtml);
   wm.addParameter(&pChoices);
   wm.setSaveParamsCallback([&wm]() { saveChoices(wm); });
 
@@ -447,16 +454,18 @@ void runCycle(const String &url) {
                 t.tm_hour, t.tm_min);
 
   Status status = STATUS_ERROR;
-  {                                             // the download is freed before drawing reads the saved copy
+  std::string unsaved;                          // the download, only if it could not be saved
+  {                                             // otherwise it is freed before drawing reads the saved copy
     std::string body;
     if (!fetchCsv(url, body)) Serial.println("keeping last note");
     else if (dn::looksLikeHtml(body))
       Serial.println("got a web page, not CSV. Is the sheet published to the web as CSV? keeping last note");
     else if (!dn::hasAnyDate(body))
       Serial.println("no readable dates in the sheet (expected date,message). keeping last note");
-    else { cacheSave(body); status = STATUS_OK; }
+    else if (cacheSave(body)) status = STATUS_OK;
+    else unsaved.swap(body);
   }
-  render(status);
+  render(status, unsaved.empty() ? nullptr : &unsaved);
 }
 
 void runOtaWindow() {
@@ -502,8 +511,8 @@ void openSettings() {
   wm.setCustomHeadElement(PORTAL_HEAD);
   String url = normalizeUrl(prefs.getString("url", ""));
   WiFiManagerParameter pUrl("csvurl", "Google Sheet link (the normal share link is fine)", url.c_str(), 400);
-  const std::string choices = dn::settingsHtml(gMode, gLang);
-  WiFiManagerParameter pChoices(choices.c_str());
+  dn::writeSettingsHtml(gChoicesHtml, sizeof gChoicesHtml, gMode, gLang);
+  WiFiManagerParameter pChoices(gChoicesHtml);
   wm.addParameter(&pUrl);
   wm.addParameter(&pChoices);
   bool saved = false;
@@ -512,6 +521,11 @@ void openSettings() {
   wm.setParamsPage(true);
   const char *menu[] = {"param"};               // only "Setup"
   wm.setMenu(menu, 1);
+  // The library also serves Wi-Fi, firmware upload and erase pages whatever the menu shows. Ours, added first, win.
+  wm.setWebServerCallback([&wm]() {
+    for (const char *path : {"/wifi", "/0wifi", "/wifisave", "/update", "/u", "/erase"})
+      wm.server->on(path, [&wm]() { wm.server->send(403, "text/plain", "Not available here"); });
+  });
 
   drawSettingsScreen();
   Serial.println("settings page open");
@@ -559,7 +573,7 @@ void setup() {
   prefs.begin("dadnotes", false);
   setenv("TZ", TZ_EASTERN, 1);                  // so the date is right even before, or without, a network sync
   tzset();
-  if (!cacheBegin()) Serial.println("storage unavailable; browsing is off");
+  if (!cacheBegin()) Serial.println("storage unavailable; browsing is off and the sheet is not kept");
   loadSettings();
   buttonsBegin();
 

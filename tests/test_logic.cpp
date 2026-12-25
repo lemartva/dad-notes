@@ -180,6 +180,21 @@ int main() {
   CHECK(dn::parseChoice("2", 1, 3) == 2 && dn::parseChoice("7", 1, 3) == 1 && dn::parseChoice("", 1, 3) == 1);
   CHECK(dn::parseChoice("x", 0, 3) == 0 && dn::parseChoice("-1", 1, 3) == 1);
 
+  // --- a download cut off partway must not replace the saved sheet ---
+  CHECK(dn::downloadComplete(120, 120));
+  CHECK(!dn::downloadComplete(-11, 40));     // read timeout after 40 bytes
+  CHECK(!dn::downloadComplete(-5, 40));      // connection lost
+  CHECK(!dn::downloadComplete(0, 0));        // empty
+
+  // --- the setup form is rewritten in place after each save ---
+  char form[dn::SETTINGS_HTML_SIZE];
+  for (int mo = 0; mo < 3; mo++)
+    for (int la = 0; la < 3; la++) {
+      CHECK(dn::writeSettingsHtml(form, sizeof form, (Mode)mo, (Lang)la));
+      CHECK(std::string(form) == dn::settingsHtml((Mode)mo, (Lang)la));
+    }
+  CHECK(!dn::writeSettingsHtml(form, 10, Mode::LookBack, Lang::Both));
+
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;
 }

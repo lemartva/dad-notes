@@ -37,13 +37,17 @@ inline bool cacheMatches(const std::string &csv) {
 }
 
 // Writes only when the sheet changed. The rename swaps the file in one step, so a power cut leaves the old copy.
-inline void cacheSave(const std::string &csv) {
-  if (cacheMatches(csv)) return;
+// False when the new sheet could not be saved.
+inline bool cacheSave(const std::string &csv) {
+  if (cacheMatches(csv)) return true;
   File f = LittleFS.open(CACHE_TMP, "w");
-  if (!f) { Serial.println("could not save the sheet"); return; }
-  const bool whole = f.write((const uint8_t *)csv.data(), csv.size()) == csv.size();
-  f.close();
-  if (!whole || !LittleFS.rename(CACHE_TMP, CACHE_PATH)) Serial.println("could not save the sheet");
+  if (f) {
+    const bool whole = f.write((const uint8_t *)csv.data(), csv.size()) == csv.size();
+    f.close();
+    if (whole && LittleFS.rename(CACHE_TMP, CACHE_PATH)) return true;
+  }
+  Serial.println("could not save the sheet");
+  return false;
 }
 
 inline void cacheClear() {
