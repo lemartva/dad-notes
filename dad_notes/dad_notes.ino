@@ -5,6 +5,7 @@
 // with its date -> redraw only if something visible changed -> stay awake 60 s for OTA -> deep sleep.
 // Any failure => the last saved sheet stays in use, with a small icon.
 // The dial wakes the panel and browses the saved sheet without Wi-Fi; its press checks right away.
+// Holding MENU for 3 s reopens the setup page (sheet link, buttons, language).
 //
 // Design: docs/superpowers/specs/2026-12-19-dad-notes-design.md and 2026-12-24-button-navigation-design.md
 // Pure logic (CSV, dates, header, wrapping): notes_logic.h (unit-tested on the Mac with tests/run.sh).
@@ -43,6 +44,7 @@ constexpr const char *FW_VERSION = "1.7";                   // shown in the boot
 constexpr uint32_t SLEEP_MINUTES = 10;                      // wake every 10 minutes
 constexpr uint32_t RETURN_SECONDS = 120;                    // browsing returns to the current note after this
 constexpr uint32_t BROWSE_AWAKE_MS = 30000;                 // stay up after a button wake, for more presses
+constexpr uint32_t SETTINGS_TIMEOUT_MS = 5UL * 60 * 1000;   // the settings page closes by itself
 constexpr uint32_t OTA_WINDOW_MS = 60000;                   // stay awake for OTA after each cycle
 constexpr int WIFI_RETRIES = 2;                             // extra tries before keeping the last note
 constexpr const char *AP_NAME = "DadNotes-Setup";           // Wi-Fi setup portal name
@@ -62,7 +64,7 @@ constexpr int EPD_BUSY = 48;
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
     GxEPD2_579_GDEY0579T93(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 U8G2_FOR_ADAFRUIT_GFX u8g2;
-Preferences prefs;               // namespace "dadnotes": url, sig (hash of the screen), icon (Status on screen), ndate (note date)
+Preferences prefs;               // namespace "dadnotes": url, mode, lang, sig (hash of the screen), icon (Status on screen), ndate
                                  // msg and date were written by v1.7 and are only read, until the first sheet is saved
 dn::Mode gMode = dn::Mode::LookBack;
 dn::Lang gLang = dn::Lang::English;
@@ -167,6 +169,33 @@ void drawScreen(const dn::Screen &screen, Status status) {
   prefs.putUChar("icon", status);
 }
 
+// Shown while the settings page is open.
+void drawSettingsScreen() {
+  ensureDisplay();
+  const int W = display.width();
+  display.setFullWindow();
+  prefs.putUChar("icon", STATUS_OK);
+  prefs.putUInt("sig", 0);                      // so the note is redrawn afterwards
+  display.firstPage();
+  do {
+    display.fillScreen(GxEPD_WHITE);
+    u8g2.setFont(u8g2_font_fub30_tf);
+    const char *title = "Change settings";
+    u8g2.setCursor((W - u8g2.getUTF8Width(title)) / 2, 55);
+    u8g2.print(title);
+    u8g2.setFont(u8g2_font_helvB18_tf);
+    u8g2.setCursor(36, 112);
+    u8g2.print("1. On your phone, join the Wi-Fi network:  DadNotes-Setup");
+    u8g2.setCursor(36, 152);
+    u8g2.print("2. Open 192.168.4.1 and tap Setup.");
+    u8g2.setCursor(36, 192);
+    u8g2.print("3. Change the link, buttons or language, then tap Save.");
+    u8g2.setCursor(36, 244);
+    u8g2.print("Closes by itself after 5 minutes.");
+  } while (display.nextPage());
+  display.hibernate();
+}
+
 void drawSetupScreen() {
   ensureDisplay();
   const int W = display.width();
@@ -194,6 +223,37 @@ void drawSetupScreen() {
     u8g2.print("3. Pick the home Wi-Fi and paste the Google Sheet link.");
   } while (display.nextPage());
   display.hibernate();
+}
+
+// ---------- settings ----------
+void loadSettings() {
+  const uint8_t mode = prefs.getUChar("mode", (uint8_t)dn::Mode::LookBack);
+  const uint8_t lang = prefs.getUChar("lang", (uint8_t)dn::Lang::English);
+  gMode = mode < 3 ? (dn::Mode)mode : dn::Mode::LookBack;
+  gLang = lang < 3 ? (dn::Lang)lang : dn::Lang::English;
+}
+
+// Reads the two choices out of the form the setup page just posted.
+void saveChoices(WiFiManager &wm) {
+  gMode = (dn::Mode)dn::parseChoice(wm.server->arg("mode").c_str(), (int)gMode, 3);
+  gLang = (dn::Lang)dn::parseChoice(wm.server->arg("lang").c_str(), (int)gLang, 3);
+  prefs.putUChar("mode", (uint8_t)gMode);
+  prefs.putUChar("lang", (uint8_t)gLang);
+  Serial.printf("settings: mode %u, language %u\n", (unsigned)gMode, (unsigned)gLang);
+}
+
+// An empty field keeps the old link. A different sheet makes the saved copy wrong, so it goes.
+void saveLink(String &url, const char *value) {
+  String entered = value;
+  entered.trim();
+  if (!entered.length()) return;
+  const String next = normalizeUrl(entered);
+  if (next == url) return;
+  url = next;
+  prefs.putString("url", url);
+  cacheClear();
+  for (const char *key : {"msg", "date", "ndate"})
+    if (prefs.isKey(key)) prefs.remove(key);
 }
 
 // ---------- what to show ----------
@@ -352,6 +412,10 @@ bool connectOrConfigure(String &url) {
   wm.setMenu(menu, 1);
   WiFiManagerParameter pUrl("csvurl", "Google Sheet link (the normal share link is fine)", url.c_str(), 400);
   wm.addParameter(&pUrl);
+  const std::string choices = dn::settingsHtml(gMode, gLang);     // must outlive the portal
+  WiFiManagerParameter pChoices(choices.c_str());
+  wm.addParameter(&pChoices);
+  wm.setSaveParamsCallback([&wm]() { saveChoices(wm); });
 
   if (wm.getWiFiIsSaved() && url.length()) {
     for (int attempt = 1; attempt <= 1 + WIFI_RETRIES; attempt++) {
@@ -370,9 +434,8 @@ bool connectOrConfigure(String &url) {
   Serial.println("Starting setup portal: " + String(AP_NAME));
   drawSetupScreen();
   wm.startConfigPortal(AP_NAME);
-  String entered = pUrl.getValue();
-  entered.trim();
-  if (entered.length()) { url = normalizeUrl(entered); prefs.putString("url", url); }
+  saveLink(url, pUrl.getValue());
+  buttonsClear();                               // presses made during setup mean nothing
   return WiFi.status() == WL_CONNECTED && url.length();
 }
 
@@ -428,6 +491,41 @@ void doCheck() {
   gChecked = true;
 }
 
+// The settings page: the link and choices filled in, no Wi-Fi password to retype, nothing erased.
+void openSettings() {
+  gSettingsWanted = false;
+  WiFi.mode(WIFI_STA);
+  WiFiManager wm;
+  if (!wm.getWiFiIsSaved()) return;             // the first-time setup covers this
+  wm.setDebugOutput(false);
+  wm.setTitle("Dad Notes");
+  wm.setCustomHeadElement(PORTAL_HEAD);
+  String url = normalizeUrl(prefs.getString("url", ""));
+  WiFiManagerParameter pUrl("csvurl", "Google Sheet link (the normal share link is fine)", url.c_str(), 400);
+  const std::string choices = dn::settingsHtml(gMode, gLang);
+  WiFiManagerParameter pChoices(choices.c_str());
+  wm.addParameter(&pUrl);
+  wm.addParameter(&pChoices);
+  bool saved = false;
+  wm.setSaveParamsCallback([&]() { saveChoices(wm); saved = true; });
+  wm.setConfigPortalBlocking(false);            // so the page can be closed as soon as it is saved
+  wm.setParamsPage(true);
+  const char *menu[] = {"param"};               // only "Setup"
+  wm.setMenu(menu, 1);
+
+  drawSettingsScreen();
+  Serial.println("settings page open");
+  wm.startConfigPortal(AP_NAME);
+  const uint32_t start = millis();
+  while (!saved && millis() - start < SETTINGS_TIMEOUT_MS) { wm.process(); delay(5); }
+  for (const uint32_t done = millis(); saved && millis() - done < 1000;) { wm.process(); delay(5); }   // send "Saved"
+  if (saved) saveLink(url, pUrl.getValue());
+  Serial.println(saved ? "settings saved" : "settings page timed out");
+  wm.stopConfigPortal();
+  buttonsClear();                               // the same MENU press must not reopen the page
+  gPos = 0;
+}
+
 void sleepNow() {
   if (gChecked) gNextCheckAt = (int64_t)time(nullptr) + SLEEP_MINUTES * 60;
   for (int i = 0; i < 250 && heldBits(); i++) delay(20);           // give a pressed button 5 s to be released
@@ -462,6 +560,7 @@ void setup() {
   setenv("TZ", TZ_EASTERN, 1);                  // so the date is right even before, or without, a network sync
   tzset();
   if (!cacheBegin()) Serial.println("storage unavailable; browsing is off");
+  loadSettings();
   buttonsBegin();
 
   const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
@@ -472,8 +571,9 @@ void setup() {
     if (cause != ESP_SLEEP_WAKEUP_TIMER) wipeIfBootHeld();         // BOOT or power-on
     doCheck();
   }
-  while (gCheckWanted || buttonsPending()) {
-    if (gCheckWanted) doCheck();
+  while (gCheckWanted || gSettingsWanted || buttonsPending()) {
+    if (gSettingsWanted) { openSettings(); doCheck(); }           // the note comes back
+    else if (gCheckWanted) doCheck();
     else browse();
   }
   sleepNow();

@@ -296,6 +296,28 @@ inline uint32_t sleepSeconds(int64_t now, int pos, int64_t returnAt, int64_t nex
   return left > 600 ? 600u : (uint32_t)left;
 }
 
+// ---------- setup page choices ----------
+inline std::string selectHtml(const char* name, const char* label, const char* const* options, int count, int chosen) {
+  std::string h = std::string("<br/><label for='") + name + "'>" + label + "</label><br/><select id='" + name +
+                  "' name='" + name + "'>";
+  for (int i = 0; i < count; i++)
+    h += "<option value='" + std::to_string(i) + "'" + (i == chosen ? " selected" : "") + ">" + options[i] + "</option>";
+  return h + "</select><br/>";
+}
+
+inline std::string settingsHtml(Mode mode, Lang lang) {
+  static const char* modes[] = {"Date only", "Look back", "Look back and ahead"};
+  static const char* langs[] = {"English", "Español", "Both"};
+  return selectHtml("mode", "Buttons and date", modes, 3, (int)mode) +
+         selectHtml("lang", "Language / Idioma", langs, 3, (int)lang);
+}
+
+// A posted or stored choice: one digit in [0, count), anything else keeps the fallback.
+inline int parseChoice(const std::string& v, int fallback, int count) {
+  if (v.size() != 1 || v[0] < '0' || v[0] >= '0' + count) return fallback;
+  return v[0] - '0';
+}
+
 // True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
 inline bool hasAnyDate(const std::string& csv) {
   bool any = false;

@@ -171,6 +171,15 @@ int main() {
   CHECK(dn::sleepSeconds(1000, 0, 0, 999999999) == 600);          // clock jumped
   CHECK(dn::sleepSeconds(1000, 0, 0, 0) == 1);
 
+  // --- settings ---
+  std::string html = dn::settingsHtml(Mode::LookAhead, Lang::Both);
+  CHECK(html.find("name='mode'") != std::string::npos && html.find("name='lang'") != std::string::npos);
+  CHECK(html.find("<option value='2' selected>Look back and ahead</option>") != std::string::npos);
+  CHECK(html.find("<option value='2' selected>Both</option>") != std::string::npos);
+  CHECK(html.find("<option value='0'>Date only</option>") != std::string::npos);
+  CHECK(dn::parseChoice("2", 1, 3) == 2 && dn::parseChoice("7", 1, 3) == 1 && dn::parseChoice("", 1, 3) == 1);
+  CHECK(dn::parseChoice("x", 0, 3) == 0 && dn::parseChoice("-1", 1, 3) == 1);
+
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;
 }
