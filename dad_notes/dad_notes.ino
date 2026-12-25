@@ -102,7 +102,7 @@ void ensureDisplay() {
 
 int measureUtf8(const std::string &s) { return u8g2.getUTF8Width(s.c_str()); }
 
-constexpr int HEADER_BASELINE = 26, RULE_Y = 36, NOTE_TOP = 44;
+constexpr int HEADER_BASELINE = 26, RULE_Y = 36, NOTE_TOP = 50;   // room under the rule for accents (É, Ú)
 
 // The date header and its rule, then the note in the largest font that fits, centred. At the smallest size,
 // truncate with "...".
