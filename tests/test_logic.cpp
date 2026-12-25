@@ -98,6 +98,29 @@ int main() {
   CHECK(!dn::hasAnyDate("date,message\n"));
   CHECK(!dn::hasAnyDate(""));
 
+  // --- findWindow / stepPosition ---
+  const std::string cal = "date,message\n2026-12-28,f\n2026-12-20,a\n2026-12-22,b\n2026-12-23,c1\n2026-12-23,c2\n2026-12-25,e\n2026-12-26,\n";
+  const int today = 20261224;
+  using dn::Mode;
+  CHECK(dn::dateKey(2026, 12, 4) == 20261204);
+  auto wb = dn::findWindow(cal, today, dn::limitFor(Mode::LookBack, today));
+  CHECK(wb.shown.date == 20261223 && wb.shown.text == "c2" && wb.prev.date == 20261222 && wb.next.date == 0);
+  auto wa = dn::findWindow(cal, today, dn::limitFor(Mode::LookAhead, today));
+  CHECK(wa.next.date == 20261225 && wa.next.text == "e");
+  CHECK(dn::findWindow(cal, 20261221, today).shown.date == 20261220);       // position removed from the sheet
+  CHECK(dn::findWindow("date,message\n", today, today).shown.date == 0);
+  CHECK(dn::stepPosition(cal, today, Mode::LookBack, 0, -1) == 20261222);
+  CHECK(dn::stepPosition(cal, today, Mode::LookBack, 20261222, -1) == 20261220);
+  CHECK(dn::stepPosition(cal, today, Mode::LookBack, 20261220, -1) == 20261220);   // oldest: stays
+  CHECK(dn::stepPosition(cal, today, Mode::LookBack, 20261222, +1) == 0);          // back on the current note
+  CHECK(dn::stepPosition(cal, today, Mode::LookBack, 0, +1) == 0);                 // no future in Look back
+  CHECK(dn::stepPosition(cal, today, Mode::LookAhead, 0, +1) == 20261225);
+  CHECK(dn::stepPosition(cal, today, Mode::LookAhead, 20261225, +1) == 20261228);  // empty 12/26 skipped
+  CHECK(dn::stepPosition(cal, today, Mode::LookAhead, 20261228, +1) == 20261228);
+  CHECK(dn::stepPosition(cal, today, Mode::LookAhead, 20261225, -1) == 0);
+  CHECK(dn::stepPosition(cal, today, Mode::DateOnly, 0, -1) == 0);
+  CHECK(dn::stepPosition("2026-12-25,e\n", today, Mode::LookAhead, 0, +1) == 20261225);  // nothing yet, one coming
+
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;
 }

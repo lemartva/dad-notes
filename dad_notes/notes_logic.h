@@ -160,6 +160,55 @@ inline bool findTodayMessage(const std::string& csv, int y, int m, int d, std::s
   return found;
 }
 
+// ---------- picking notes by date ----------
+// Dates are yyyymmdd ints so they compare and store easily; 0 means "none".
+inline int dateKey(int y, int m, int d) { return y * 10000 + m * 100 + d; }
+
+struct Note { int date = 0; std::string text; };
+struct Window { Note prev, shown, next; };
+
+// Calls fn(date, message) for every row that has both a readable date and a non-empty message.
+template <class Fn>
+inline void eachNote(const std::string& csv, Fn&& fn) {
+  eachRow(csv, [&](const std::vector<std::string>& row) {
+    int y, m, d;
+    if (row.size() < 2 || !parseDate(row[0], y, m, d)) return;
+    std::string msg = trim(asciiFold(row[1]));
+    if (!msg.empty()) fn(dateKey(y, m, d), msg);
+  });
+}
+
+// shown: newest note dated <= anchor. prev: newest dated before shown. next: oldest dated after anchor, up to limit.
+// Streams the CSV twice and keeps three notes, however big the sheet is. On equal dates the later row wins.
+inline Window findWindow(const std::string& csv, int anchor, int limit) {
+  Window w;
+  eachNote(csv, [&](int date, const std::string& msg) {
+    if (date <= anchor) {
+      if (date >= w.shown.date) w.shown = {date, msg};
+    } else if (date <= limit && (!w.next.date || date <= w.next.date)) {
+      w.next = {date, msg};
+    }
+  });
+  eachNote(csv, [&](int date, const std::string& msg) {
+    if (date < w.shown.date && date >= w.prev.date) w.prev = {date, msg};
+  });
+  return w;
+}
+
+enum class Mode : uint8_t { DateOnly = 0, LookBack = 1, LookAhead = 2 };
+inline int limitFor(Mode mode, int today) { return mode == Mode::LookAhead ? 99999999 : today; }
+
+// One press of the dial. pos is the date of the note on screen (0 = the current one), dir is -1 back or +1 forward.
+// Returns the new pos; at either end it stays where it is.
+inline int stepPosition(const std::string& csv, int today, Mode mode, int pos, int dir) {
+  if (mode == Mode::DateOnly) return 0;
+  const int limit = limitFor(mode, today);
+  const Window here = findWindow(csv, pos ? pos : today, limit);
+  const int target = dir < 0 ? here.prev.date : here.next.date;
+  if (!target) return pos;
+  return target == findWindow(csv, today, limit).shown.date ? 0 : target;
+}
+
 // Length in bytes of the UTF-8 character starting at s[i].
 // True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
 inline bool hasAnyDate(const std::string& csv) {
