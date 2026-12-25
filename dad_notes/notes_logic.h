@@ -281,6 +281,21 @@ inline uint32_t screenHash(const Screen& s) {
   return h;
 }
 
+// ---------- sleeping and waking ----------
+// Which buttons may wake the panel. A button still held low is left out, or it would wake the board in a loop.
+inline uint64_t wakeMask(Mode mode, uint64_t browseBits, uint64_t otherBits, uint64_t heldBits) {
+  const uint64_t bits = mode == Mode::DateOnly ? otherBits : (browseBits | otherBits);
+  return bits & ~heldBits;
+}
+
+// Seconds to sleep: to the return time while browsing, else to the next check. Never more than the 10 minutes
+// between checks (the clock can jump when it syncs), never zero.
+inline uint32_t sleepSeconds(int64_t now, int pos, int64_t returnAt, int64_t nextCheckAt) {
+  const int64_t left = (pos ? returnAt : nextCheckAt) - now;
+  if (left < 1) return 1;
+  return left > 600 ? 600u : (uint32_t)left;
+}
+
 // True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
 inline bool hasAnyDate(const std::string& csv) {
   bool any = false;

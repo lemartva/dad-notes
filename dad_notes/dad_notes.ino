@@ -4,6 +4,7 @@
 // Every 10 min: wake -> Wi-Fi -> NTP (US Eastern) -> download CSV -> save it -> show the newest note up to today
 // with its date -> redraw only if something visible changed -> stay awake 60 s for OTA -> deep sleep.
 // Any failure => the last saved sheet stays in use, with a small icon.
+// The dial wakes the panel and browses the saved sheet without Wi-Fi; its press checks right away.
 //
 // Design: docs/superpowers/specs/2026-12-19-dad-notes-design.md and 2026-12-24-button-navigation-design.md
 // Pure logic (CSV, dates, header, wrapping): notes_logic.h (unit-tested on the Mac with tests/run.sh).
@@ -26,6 +27,7 @@
 #include "logo.h"
 #include "icons.h"
 #include "cache.h"
+#include "buttons.h"
 
 // OTA password: ./install.sh writes a random one to secrets.h (git-ignored). Building by hand without it
 // falls back to a well-known default, so change it (see secrets.h.example) if the panel is on a shared network.
@@ -39,7 +41,8 @@
 // ---------- settings ----------
 constexpr const char *FW_VERSION = "1.7";                   // shown in the boot log; bump on each release
 constexpr uint32_t SLEEP_MINUTES = 10;                      // wake every 10 minutes
-constexpr uint64_t SLEEP_US = SLEEP_MINUTES * 60ULL * 1000000ULL;
+constexpr uint32_t RETURN_SECONDS = 120;                    // browsing returns to the current note after this
+constexpr uint32_t BROWSE_AWAKE_MS = 30000;                 // stay up after a button wake, for more presses
 constexpr uint32_t OTA_WINDOW_MS = 60000;                   // stay awake for OTA after each cycle
 constexpr int WIFI_RETRIES = 2;                             // extra tries before keeping the last note
 constexpr const char *AP_NAME = "DadNotes-Setup";           // Wi-Fi setup portal name
@@ -64,6 +67,9 @@ Preferences prefs;               // namespace "dadnotes": url, sig (hash of the 
 dn::Mode gMode = dn::Mode::LookBack;
 dn::Lang gLang = dn::Lang::English;
 RTC_DATA_ATTR int gPos = 0;      // date of the note being browsed (yyyymmdd), 0 = the current one
+RTC_DATA_ATTR int64_t gReturnAt = 0, gNextCheckAt = 0;     // clock seconds: end of browsing, next check
+bool gChecked = false;           // a check ran during this wake
+bool gCheckWanted = false, gSettingsWanted = false;        // asked for by a button
 String otaHost;                  // dad-notes-<last 4 hex of MAC>, set in setup()
 bool displayReady = false;
 volatile bool otaBusy = false;
@@ -229,6 +235,41 @@ void render(Status status) {
   if (!gPos) prefs.putInt("ndate", screen.date);
 }
 
+// ---------- buttons ----------
+// Applies the presses queued since the last call; several quick dial presses end in one redraw.
+// Returns true if there was any press.
+bool serviceButtons() {
+  bool any = false, moved = false;
+  {
+    std::string csv;
+    bool loaded = false;
+    for (Press p = nextPress(); p != Press::None; p = nextPress()) {
+      any = true;
+      if (p == Press::Check) { Serial.println("button: dial press"); gCheckWanted = true; continue; }
+      if (p == Press::Settings) { Serial.println("button: MENU held"); gSettingsWanted = true; continue; }
+      Serial.println(p == Press::Back ? "button: dial up (back)" : "button: dial down (forward)");
+      if (gMode == dn::Mode::DateOnly) continue;
+      const int today = todayKey();
+      if (!loaded) loaded = cacheLoad(csv);
+      if (!today || !loaded) { gCheckWanted = true; continue; }   // no date or no sheet yet: check instead
+      gPos = dn::stepPosition(csv, today, gMode, gPos, p == Press::Back ? -1 : 1);
+      gReturnAt = (int64_t)time(nullptr) + RETURN_SECONDS;
+      moved = true;
+    }
+  }
+  if (moved) render((Status)prefs.getUChar("icon", STATUS_OK));
+  return any;
+}
+
+// A button woke the board: no Wi-Fi, only the saved sheet.
+void browse() {
+  uint32_t last = millis();
+  while (millis() - last < BROWSE_AWAKE_MS && !gCheckWanted && !gSettingsWanted) {
+    if (serviceButtons()) last = millis();
+    delay(10);
+  }
+}
+
 // ---------- network ----------
 // Accepts a normal Google Sheets share/edit link and turns it into the CSV export link.
 String normalizeUrl(const String &u) { return String(dn::normalizeSheetUrl(u.c_str()).c_str()); }
@@ -315,7 +356,7 @@ bool connectOrConfigure(String &url) {
   if (wm.getWiFiIsSaved() && url.length()) {
     for (int attempt = 1; attempt <= 1 + WIFI_RETRIES; attempt++) {
       WiFi.begin();
-      for (int i = 0; i < 80 && WiFi.status() != WL_CONNECTED; i++) delay(250);   // up to 20 s per try
+      for (int i = 0; i < 80 && WiFi.status() != WL_CONNECTED; i++) { delay(250); serviceButtons(); }   // 20 s per try
       if (WiFi.status() == WL_CONNECTED) { Serial.println("Wi-Fi connected"); return true; }
       Serial.printf("Wi-Fi connect failed (try %d of %d)\n", attempt, 1 + WIFI_RETRIES);
       WiFi.disconnect();                        // keeps the saved network; just drops the failed attempt
@@ -364,20 +405,44 @@ void runOtaWindow() {
   ArduinoOTA.begin();
   Serial.printf("OTA window open for %u s (%s.local)\n", (unsigned)(OTA_WINDOW_MS / 1000), otaHost.c_str());
   uint32_t start = millis();
-  while (otaBusy || millis() - start < OTA_WINDOW_MS) { ArduinoOTA.handle(); delay(5); }
+  while (otaBusy || millis() - start < OTA_WINDOW_MS) {
+    ArduinoOTA.handle();
+    if (!otaBusy) {
+      serviceButtons();
+      if (gCheckWanted || gSettingsWanted) break;
+    }
+    delay(5);
+  }
   ArduinoOTA.end();
 }
 
+// One full check: join Wi-Fi, read the sheet, show it, and listen for updates for a minute.
+void doCheck() {
+  gCheckWanted = false;
+  gPos = 0;                                     // a check returns to the current note
+  String url = normalizeUrl(prefs.getString("url", ""));
+  if (connectOrConfigure(url)) {
+    runCycle(url);
+    runOtaWindow();
+  }
+  gChecked = true;
+}
+
 void sleepNow() {
-  Serial.printf("sleeping %u min\n", (unsigned)SLEEP_MINUTES);
+  if (gChecked) gNextCheckAt = (int64_t)time(nullptr) + SLEEP_MINUTES * 60;
+  for (int i = 0; i < 250 && heldBits(); i++) delay(20);           // give a pressed button 5 s to be released
+  const uint32_t secs = dn::sleepSeconds(time(nullptr), gPos, gReturnAt, gNextCheckAt);
+  Serial.printf("sleeping %u s\n", (unsigned)secs);
   Serial.flush();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   digitalWrite(EPD_POWER, LOW);                 // panel keeps its image with no power
   gpio_hold_en((gpio_num_t)EPD_POWER);
   gpio_deep_sleep_hold_en();
-  esp_sleep_enable_timer_wakeup(SLEEP_US);
+  esp_sleep_enable_timer_wakeup(secs * 1000000ULL);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)BOOT_BUTTON_PIN, 0);   // pressing BOOT wakes it early
+  const uint64_t mask = dn::wakeMask(gMode, browseBits(), otherBits(), heldBits());
+  if (mask) esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
   esp_deep_sleep_start();
 }
 
@@ -397,12 +462,19 @@ void setup() {
   setenv("TZ", TZ_EASTERN, 1);                  // so the date is right even before, or without, a network sync
   tzset();
   if (!cacheBegin()) Serial.println("storage unavailable; browsing is off");
+  buttonsBegin();
 
-  wipeIfBootHeld();
-  String url = normalizeUrl(prefs.getString("url", ""));
-  if (connectOrConfigure(url)) {
-    runCycle(url);
-    runOtaWindow();
+  const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  if (cause == ESP_SLEEP_WAKEUP_EXT1) {
+    buttonsFromWake(esp_sleep_get_ext1_wakeup_status());
+    browse();
+  } else {
+    if (cause != ESP_SLEEP_WAKEUP_TIMER) wipeIfBootHeld();         // BOOT or power-on
+    doCheck();
+  }
+  while (gCheckWanted || buttonsPending()) {
+    if (gCheckWanted) doCheck();
+    else browse();
   }
   sleepNow();
 }

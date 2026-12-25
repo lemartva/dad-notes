@@ -160,6 +160,17 @@ int main() {
   auto after = dn::screenFor("2026-12-24,hi\n", Lang::English, Mode::LookBack, 20261225, 0);
   CHECK(before.msg == after.msg && dn::screenHash(before) != dn::screenHash(after));      // midnight redraws
 
+  // --- wakeMask / sleepSeconds ---
+  const uint64_t browse = (1ULL << 6) | (1ULL << 4), other = (1ULL << 5) | (1ULL << 2);
+  CHECK(dn::wakeMask(Mode::LookBack, browse, other, 0) == (browse | other));
+  CHECK(dn::wakeMask(Mode::DateOnly, browse, other, 0) == other);
+  CHECK(dn::wakeMask(Mode::LookBack, browse, other, 1ULL << 5) == (browse | (1ULL << 2)));  // stuck press button
+  CHECK(dn::sleepSeconds(1000, 0, 0, 1400) == 400);
+  CHECK(dn::sleepSeconds(1000, 20261222, 1090, 1400) == 90);      // browsing: wake to return
+  CHECK(dn::sleepSeconds(1000, 20261222, 900, 1400) == 1);        // overdue
+  CHECK(dn::sleepSeconds(1000, 0, 0, 999999999) == 600);          // clock jumped
+  CHECK(dn::sleepSeconds(1000, 0, 0, 0) == 1);
+
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;
 }
