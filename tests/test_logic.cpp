@@ -8,10 +8,11 @@ static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL line %d: %s\n", __LINE__, #cond); fails++; } } while (0)
 
 static std::string msgFor(const std::string& csv, int y, int m, int d, bool* found = nullptr) {
-  std::string out;
-  bool f = dn::findTodayMessage(csv, y, m, d, out);
+  const int key = dn::dateKey(y, m, d);
+  const dn::Note note = dn::findWindow(csv, key, key).shown;
+  const bool f = note.date == key;
   if (found) *found = f;
-  return out;
+  return f ? note.text : std::string();
 }
 
 int main() {
@@ -34,7 +35,7 @@ int main() {
   CHECK(rows[2][0] == "line1\nline2");
   CHECK(rows[2][1] == "y");
 
-  // --- findTodayMessage ---
+  // --- the note for one date ---
   bool f;
   CHECK(msgFor("date,message\n2026-12-19,Hello Dad\n", 2026, 12, 19, &f) == "Hello Dad" && f);
   CHECK(msgFor("date,message\n12/19/2026,Slash dates\n", 2026, 12, 19, &f) == "Slash dates" && f);
@@ -143,6 +144,21 @@ int main() {
   CHECK(dn::noNoteText(Lang::English) == "No note yet");
   CHECK(dn::noNoteText(Lang::Spanish) == "Todavía no hay nota");
   CHECK(dn::noNoteText(Lang::Both) == "No note yet / Todavía no hay nota");
+
+  // --- screenFor / screenHash ---
+  auto s = dn::screenFor(cal, Lang::English, Mode::LookBack, today, 0);
+  CHECK(s.msg == "c2" && s.date == 20261223 && s.header.middle == "Wed, Dec 23" && s.header.left == "« Dec 22" && s.header.right.empty());
+  CHECK(dn::screenFor(cal, Lang::English, Mode::LookAhead, today, 0).header.right == "Dec 25 »");
+  s = dn::screenFor(cal, Lang::English, Mode::DateOnly, today, 0);
+  CHECK(s.header.left.empty() && s.header.right.empty());
+  CHECK(dn::screenFor(cal, Lang::English, Mode::LookBack, today, 20261221).msg == "a");   // shown row deleted
+  CHECK(dn::screenFor(cal, Lang::English, Mode::LookBack, today, 20261201).msg == "c2");  // nothing that old: current
+  s = dn::screenFor(cal, Lang::English, Mode::LookBack, 0, 20261222);                      // clock unknown
+  CHECK(s.msg == "b" && s.header.middle == "Tue, Dec 22" && s.header.left.empty() && s.header.right.empty());
+  CHECK(dn::screenFor("", Lang::Spanish, Mode::LookBack, today, 0).msg == "Todavía no hay nota");
+  auto before = dn::screenFor("2026-12-24,hi\n", Lang::English, Mode::LookBack, 20261224, 0);
+  auto after = dn::screenFor("2026-12-24,hi\n", Lang::English, Mode::LookBack, 20261225, 0);
+  CHECK(before.msg == after.msg && dn::screenHash(before) != dn::screenHash(after));      // midnight redraws
 
   if (fails == 0) printf("ALL TESTS PASSED\n");
   return fails ? 1 : 0;

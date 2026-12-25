@@ -1,12 +1,12 @@
 // Dad Notes — shows today's message from a published Google Sheet (CSV) on the
 // Elecrow CrowPanel ESP32-S3 5.79" e-paper (792x272, B/W).
 //
-// Every 10 min: wake -> Wi-Fi -> NTP (US Eastern) -> download CSV -> find today's row ->
-// redraw only if it changed -> stay awake 60 s for OTA -> deep sleep.
-// No row for today (or any failure) => the last note stays on screen.
+// Every 10 min: wake -> Wi-Fi -> NTP (US Eastern) -> download CSV -> save it -> show the newest note up to today
+// with its date -> redraw only if something visible changed -> stay awake 60 s for OTA -> deep sleep.
+// Any failure => the last saved sheet stays in use, with a small icon.
 //
-// Design: docs/superpowers/specs/2026-12-19-dad-notes-design.md
-// Pure logic (CSV, dates, wrapping): notes_logic.h (unit-tested on the Mac with tests/run.sh).
+// Design: docs/superpowers/specs/2026-12-19-dad-notes-design.md and 2026-12-24-button-navigation-design.md
+// Pure logic (CSV, dates, header, wrapping): notes_logic.h (unit-tested on the Mac with tests/run.sh).
 
 #include <WiFi.h>
 #include <WiFiManager.h>
@@ -25,6 +25,7 @@
 #include "notes_logic.h"
 #include "logo.h"
 #include "icons.h"
+#include "cache.h"
 
 // OTA password: ./install.sh writes a random one to secrets.h (git-ignored). Building by hand without it
 // falls back to a well-known default, so change it (see secrets.h.example) if the panel is on a shared network.
@@ -58,7 +59,11 @@ constexpr int EPD_BUSY = 48;
 GxEPD2_BW<GxEPD2_579_GDEY0579T93, GxEPD2_579_GDEY0579T93::HEIGHT> display(
     GxEPD2_579_GDEY0579T93(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 U8G2_FOR_ADAFRUIT_GFX u8g2;
-Preferences prefs;               // namespace "dadnotes": url, msg, date, shown (0 none/setup, 1 message, 2 placeholder), icon (Status on screen)
+Preferences prefs;               // namespace "dadnotes": url, sig (hash of the screen), icon (Status on screen), ndate (note date)
+                                 // msg and date were written by v1.7 and are only read, until the first sheet is saved
+dn::Mode gMode = dn::Mode::LookBack;
+dn::Lang gLang = dn::Lang::English;
+RTC_DATA_ATTR int gPos = 0;      // date of the note being browsed (yyyymmdd), 0 = the current one
 String otaHost;                  // dad-notes-<last 4 hex of MAC>, set in setup()
 bool displayReady = false;
 volatile bool otaBusy = false;
@@ -89,13 +94,18 @@ void ensureDisplay() {
 
 int measureUtf8(const std::string &s) { return u8g2.getUTF8Width(s.c_str()); }
 
-// Pick the largest font whose wrapped text fits, center it. At the smallest size, truncate with "...".
-void drawMessage(const std::string &msg, Status status) {
+constexpr int HEADER_BASELINE = 26, RULE_Y = 36, NOTE_TOP = 44;
+
+// The date header and its rule, then the note in the largest font that fits, centred. At the smallest size,
+// truncate with "...".
+void drawScreen(const dn::Screen &screen, Status status) {
   ensureDisplay();
+  const std::string &msg = screen.msg;
+  const dn::Header &head = screen.header;
   const int W = display.width(), H = display.height();
   const int maxW = W - 32;
   // With a status icon, keep the text above it: reserve a strip at the bottom.
-  const int top = status == STATUS_OK ? 10 : 6;
+  const int top = NOTE_TOP;
   const int maxH = H - top - (status == STATUS_OK ? 10 : ICON_SIZE + 8);
 
   std::vector<std::string> lines;
@@ -128,6 +138,15 @@ void drawMessage(const std::string &msg, Status status) {
   display.firstPage();
   do {
     display.fillScreen(GxEPD_WHITE);
+    u8g2.setFont(u8g2_font_helvR18_tf);
+    if (measureUtf8(head.left) + measureUtf8(head.middle) + measureUtf8(head.right) + 24 > W) u8g2.setFont(u8g2_font_helvR14_tf);
+    u8g2.setCursor(8, HEADER_BASELINE);
+    u8g2.print(head.left.c_str());
+    u8g2.setCursor((W - measureUtf8(head.middle)) / 2, HEADER_BASELINE);
+    u8g2.print(head.middle.c_str());
+    u8g2.setCursor(W - 8 - measureUtf8(head.right), HEADER_BASELINE);
+    u8g2.print(head.right.c_str());
+    display.drawFastHLine(8, RULE_Y, W - 16, GxEPD_BLACK);
     u8g2.setFont(font);
     for (size_t i = 0; i < lines.size(); i++) {
       int w = u8g2.getUTF8Width(lines[i].c_str());
@@ -147,6 +166,7 @@ void drawSetupScreen() {
   const int W = display.width();
   display.setFullWindow();
   prefs.putUChar("icon", STATUS_OK);
+  prefs.putUInt("sig", 0);                      // so the note is redrawn afterwards
   display.firstPage();
   do {
     display.fillScreen(GxEPD_WHITE);
@@ -170,13 +190,43 @@ void drawSetupScreen() {
   display.hibernate();
 }
 
-// Adds or removes the status icon, keeping the last note. Redraws only when the status changes, so a long outage
-// doesn't flash the screen every 10 minutes.
-void showStatus(Status status) {
-  if (prefs.getUChar("icon", STATUS_OK) == status) return;
-  String last = prefs.getString("msg", "");
-  drawMessage(last.length() ? last.c_str() : "No note yet", status);
-  prefs.putUChar("shown", last.length() ? 1 : 2);
+// ---------- what to show ----------
+// Today in US Eastern as yyyymmdd, or 0 when the clock was never set (power was lost and no check has succeeded).
+int todayKey() {
+  const time_t now = time(nullptr);
+  struct tm t;
+  localtime_r(&now, &t);
+  if (t.tm_year + 1900 < 2024) return 0;
+  return dn::dateKey(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+}
+
+// Builds the screen from the saved sheet and draws it only if something visible changed, so midnight redraws the
+// header once and a long outage doesn't flash the panel every 10 minutes.
+void render(Status status) {
+  const int today = todayKey();
+  dn::Screen screen;
+  {
+    std::string csv;
+    if (cacheLoad(csv)) {
+      screen = dn::screenFor(csv, gLang, gMode, today, today ? gPos : prefs.getInt("ndate", 0));
+    } else {                                     // nothing saved yet: the last note v1.7 kept, if any
+      int y, m, d, date = 0;
+      if (dn::parseDate(prefs.getString("date", "").c_str(), y, m, d)) date = dn::dateKey(y, m, d);
+      const String last = prefs.getString("msg", "");
+      screen.date = last.length() ? date : 0;
+      screen.msg = last.length() ? std::string(last.c_str()) : dn::noNoteText(gLang);
+      screen.header = dn::headerFor(gLang, today, screen.date, 0, 0);
+    }
+  }
+  const uint32_t sig = dn::screenHash(screen);
+  if (prefs.getUInt("sig", 0) == sig && prefs.getUChar("icon", STATUS_OK) == status) {
+    Serial.println("screen unchanged; no redraw");
+    return;
+  }
+  Serial.printf("drawing: %s | %s\n", screen.header.middle.c_str(), screen.msg.c_str());
+  drawScreen(screen, status);
+  prefs.putUInt("sig", sig);
+  if (!gPos) prefs.putInt("ndate", screen.date);
 }
 
 // ---------- network ----------
@@ -239,6 +289,8 @@ void wipeIfBootHeld() {
   }
   Serial.println("BOOT held: wiping Wi-Fi and sheet link");
   prefs.clear();
+  cacheClear();
+  gPos = 0;
   WiFi.mode(WIFI_STA);
   WiFiManager wm;
   wm.resetSettings();
@@ -270,12 +322,11 @@ bool connectOrConfigure(String &url) {
       delay(1000);
     }
     Serial.println("Wi-Fi unavailable; keeping last note");
-    showStatus(STATUS_NO_WIFI);
+    render(STATUS_NO_WIFI);
     return false;
   }
 
   Serial.println("Starting setup portal: " + String(AP_NAME));
-  prefs.putUChar("shown", 0);
   drawSetupScreen();
   wm.startConfigPortal(AP_NAME);
   String entered = pUrl.getValue();
@@ -285,53 +336,23 @@ bool connectOrConfigure(String &url) {
 }
 
 void runCycle(const String &url) {
-  if (!syncTime()) { Serial.println("time sync failed; keeping last note"); showStatus(STATUS_ERROR); return; }
+  if (!syncTime()) { Serial.println("time sync failed; keeping last note"); render(STATUS_ERROR); return; }
   struct tm t;
   getLocalTime(&t, 0);
-  int y = t.tm_year + 1900, m = t.tm_mon + 1, d = t.tm_mday;
-  char dateStr[16];
-  snprintf(dateStr, sizeof dateStr, "%04d-%02d-%02d", y, m, d);
-  Serial.printf("today (Eastern): %s %02d:%02d\n", dateStr, t.tm_hour, t.tm_min);
+  Serial.printf("today (Eastern): %04d-%02d-%02d %02d:%02d\n", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                t.tm_hour, t.tm_min);
 
-  std::string body;
-  if (!fetchCsv(url, body)) { Serial.println("keeping last note"); showStatus(STATUS_ERROR); return; }
-  if (dn::looksLikeHtml(body)) {
-    Serial.println("got a web page, not CSV. Is the sheet published to the web as CSV? keeping last note");
-    showStatus(STATUS_ERROR);
-    return;
+  Status status = STATUS_ERROR;
+  {                                             // the download is freed before drawing reads the saved copy
+    std::string body;
+    if (!fetchCsv(url, body)) Serial.println("keeping last note");
+    else if (dn::looksLikeHtml(body))
+      Serial.println("got a web page, not CSV. Is the sheet published to the web as CSV? keeping last note");
+    else if (!dn::hasAnyDate(body))
+      Serial.println("no readable dates in the sheet (expected date,message). keeping last note");
+    else { cacheSave(body); status = STATUS_OK; }
   }
-  if (!dn::hasAnyDate(body)) {
-    Serial.println("no readable dates in the sheet (expected date,message). keeping last note");
-    showStatus(STATUS_ERROR);
-    return;
-  }
-
-  String stored = prefs.getString("msg", "");
-  uint8_t shown = prefs.getUChar("shown", 0);
-  std::string msg;
-  if (dn::findTodayMessage(body, y, m, d, msg)) {
-    if (shown == 1 && stored == msg.c_str()) {
-      Serial.println("today's note unchanged; no redraw");
-      showStatus(STATUS_OK);                        // clears an earlier icon, if any
-    } else {
-      Serial.printf("new note: %s\n", msg.c_str());
-      drawMessage(msg, STATUS_OK);
-      prefs.putString("msg", msg.c_str());
-      prefs.putString("date", dateStr);
-      prefs.putUChar("shown", 1);
-    }
-  } else {
-    Serial.println("no entry for today");
-    if (shown != 1 && stored.length()) {            // screen shows setup text: put the last note back
-      drawMessage(stored.c_str(), STATUS_OK);
-      prefs.putUChar("shown", 1);
-    } else if (shown == 0 && stored.isEmpty()) {    // nothing ever shown
-      drawMessage("No note yet", STATUS_OK);
-      prefs.putUChar("shown", 2);
-    } else {
-      showStatus(STATUS_OK);
-    }
-  }
+  render(status);
 }
 
 void runOtaWindow() {
@@ -373,6 +394,9 @@ void setup() {
   pinMode(EPD_POWER, OUTPUT);
   digitalWrite(EPD_POWER, LOW);                 // powered only while drawing
   prefs.begin("dadnotes", false);
+  setenv("TZ", TZ_EASTERN, 1);                  // so the date is right even before, or without, a network sync
+  tzset();
+  if (!cacheBegin()) Serial.println("storage unavailable; browsing is off");
 
   wipeIfBootHeld();
   String url = normalizeUrl(prefs.getString("url", ""));

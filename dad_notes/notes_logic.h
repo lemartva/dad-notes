@@ -143,23 +143,6 @@ inline bool looksLikeHtml(const std::string& body) {
   return i < body.size() && body[i] == '<';
 }
 
-// Finds the message whose date column equals y-m-d. Header and unparsable rows are skipped.
-// Last non-empty matching row wins. Returns false when there is no usable entry for that date.
-inline bool findTodayMessage(const std::string& csv, int y, int m, int d, std::string& out) {
-  bool found = false;
-  eachRow(csv, [&](const std::vector<std::string>& row) {
-    if (row.size() < 2) return;
-    int ry, rm, rd;
-    if (!parseDate(row[0], ry, rm, rd)) return;
-    if (ry != y || rm != m || rd != d) return;
-    std::string msg = trim(asciiFold(row[1]));
-    if (msg.empty()) return;
-    out = msg;
-    found = true;
-  });
-  return found;
-}
-
 // ---------- picking notes by date ----------
 // Dates are yyyymmdd ints so they compare and store easily; 0 means "none".
 inline int dateKey(int y, int m, int d) { return y * 10000 + m * 100 + d; }
@@ -272,7 +255,32 @@ inline std::string noNoteText(Lang lang) {
   return "No note yet";
 }
 
-// Length in bytes of the UTF-8 character starting at s[i].
+// ---------- what the panel shows ----------
+struct Screen { Header header; std::string msg; int date = 0; };   // date of the note shown, 0 = none
+
+// pos: the note being browsed, 0 = the current one. today 0 = clock unknown.
+inline Screen screenFor(const std::string& csv, Lang lang, Mode mode, int today, int pos) {
+  const int limit = limitFor(mode, today);
+  Window w = findWindow(csv, pos ? pos : today, limit);
+  if (pos && !w.shown.date) w = findWindow(csv, today, limit);   // nothing that old any more
+  const bool arrows = mode != Mode::DateOnly;
+  Screen s;
+  s.date = w.shown.date;
+  s.msg = w.shown.date ? w.shown.text : noNoteText(lang);
+  s.header = headerFor(lang, today, w.shown.date, arrows ? w.prev.date : 0, arrows ? w.next.date : 0);
+  return s;
+}
+
+// FNV-1a over everything visible, so the panel redraws only when something changed.
+inline uint32_t screenHash(const Screen& s) {
+  uint32_t h = 2166136261u;
+  for (const std::string* part : {&s.header.left, &s.header.middle, &s.header.right, &s.msg}) {
+    for (unsigned char c : *part) h = (h ^ c) * 16777619u;
+    h = (h ^ 0xFFu) * 16777619u;     // 0xFF never appears in UTF-8: keeps the parts apart
+  }
+  return h;
+}
+
 // True if any row starts with a date we can read. A sheet with none is set up wrong (or isn't the right sheet).
 inline bool hasAnyDate(const std::string& csv) {
   bool any = false;
@@ -283,6 +291,7 @@ inline bool hasAnyDate(const std::string& csv) {
   return any;
 }
 
+// Length in bytes of the UTF-8 character starting at s[i].
 inline size_t charLen(const std::string& s, size_t i) {
   size_t n = 1;
   while (i + n < s.size() && ((unsigned char)s[i + n] & 0xC0) == 0x80) n++;
